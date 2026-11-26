@@ -1,0 +1,57 @@
+# ck-telnet-run.exp — run a shell script on a Cloud Key in RECOVERY mode
+# over telnet, and print its output between @@OUT-BEGIN and @@OUT-END.
+#
+# usage: expect ck-telnet-run.exp <host> <script-file> [timeout-seconds]
+#
+# Recovery mode has no SSH, only telnet (login root / ubnt). Its interactive
+# busybox shell stalls on long lines and on its ESC[6n cursor query, so this
+# starts a NON-interactive shell ("sh -s | cat": stdout is a pipe, so no
+# line editor) and streams the script into it. The script itself decides
+# whether it is read-only; this runner adds nothing.
+set host [lindex $argv 0]
+set f [open [lindex $argv 1]]; set body [read $f]; close $f
+set timeout [expr {[llength $argv] > 2 ? [lindex $argv 2] : 600}]
+log_user 0
+# A unique staging file per session, so parallel sessions never collide.
+set jobid "[pid]-[clock clicks]"
+spawn telnet $host
+expect {
+    "login:" {}
+    timeout { puts "@@ERR login prompt"; exit 2 }
+    eof { puts "@@ERR connection closed"; exit 2 }
+}
+sleep 0.3; send "root\r"
+expect {
+    "assword:" {}
+    timeout { puts "@@ERR password prompt"; exit 2 }
+    eof { puts "@@ERR connection closed"; exit 2 }
+}
+sleep 0.3; send "ubnt\r"
+expect {
+    "# " {}
+    timeout { puts "@@ERR shell prompt"; exit 2 }
+    eof { puts "@@ERR connection closed"; exit 2 }
+}
+sleep 0.5
+send "stty -echo\r"
+sleep 0.5
+send "sh -s 2>&1 | cat\r"
+sleep 0.5
+# Write the job into the recovery RAM disk first (sh reads a here-document
+# without running anything, so the tty input buffer never overflows), then run it.
+send "cat > /tmp/cloudkey-job-$jobid.sh <<'CK_EOF'\r"
+foreach l [split $body "\n"] { send -- "$l\r"; after 15 }
+send "CK_EOF\r"
+after 300
+send "echo @@OUT-BEG\"\"IN; sh /tmp/cloudkey-job-$jobid.sh; echo @@OUT-EN\"\"D; rm -f /tmp/cloudkey-job-$jobid.sh\r"
+send "exit\r"
+log_user 1
+expect {
+    "@@OUT-END" {}
+    timeout { puts "\n@@ERR timeout"; exit 3 }
+    eof { puts "@@ERR connection closed"; exit 2 }
+}
+log_user 0
+sleep 0.3; send "exit\r"
+expect eof
+exit 0

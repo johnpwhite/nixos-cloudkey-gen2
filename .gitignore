@@ -1,0 +1,14 @@
+# Private material never goes in this repository (see docs/principles.md)
+private/
+secrets/
+*.img
+*.img.zst
+*.img.gz
+*.bin
+*.dtb
+config.gz
+probe.txt
+/result
+/result-*
+.direnv/
+.claude/scheduled_tasks.lock
