@@ -5,7 +5,7 @@ device** is marked **WRITE**. Read the whole guide first.
 
 What you need:
 
-- A Cloud Key Gen2 Plus on wired Ethernet with DHCP, powered by PoE.
+- A Cloud Key Gen2 Plus on wired Ethernet with DHCP, powered by PoE. PoE is required for the 2.5" drive bay: on USB-C power the disk does not spin up.
 - An x86_64 NixOS build host with `boot.binfmt.emulatedSystems = [ "aarch64-linux" ];`.
 - A computer on the same LAN with `ssh`, `docker` (for the telnet helper) and
   this repository.

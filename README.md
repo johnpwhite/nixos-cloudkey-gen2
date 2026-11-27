@@ -20,7 +20,7 @@ Tested on real hardware (details and evidence in [docs/hardware.md](docs/hardwar
 | Linux 6.18 LTS (and 6.19), 8 CPUs, 2.8 GB RAM | works |
 | eMMC (HS400), all 47 partitions | works |
 | Gigabit Ethernet (ASIX AX88179) | works, at USB 2 speed for now |
-| SATA bridge (ASMedia ASM1153E) | detected; disk use not yet tested |
+| SATA bridge (ASMedia ASM1153E) + 2.5" bay | works on PoE power (1 TB disk tested); no disk on USB-C power |
 | Thermal sensors (9 zones) | works |
 | NixOS 26.05 from eMMC, updates, firewall | works |
 | Boot-level rollback after a bad update | works (forced test passed) |

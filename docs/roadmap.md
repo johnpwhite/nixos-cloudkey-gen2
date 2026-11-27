@@ -55,12 +55,25 @@ driver exists, needs DT nodes).
 **How:** confirm the J22 pin order with a multimeter (3.3 V TTL, 115200 8N1).
 **Done when:** the pinout is documented with a photo.
 
-## 8. Boot menu (optional)
+## 8. USB-C power (Quick Charge)
+
+**Why:** today the unit needs PoE. On USB-C the input stays at 5 V, and the
+2.5" drive does not spin up (stock firmware shows "bad USB-C power"). Ubiquiti
+requires a Quick Charge 2.0/3.0 charger (9 V, 2 A); USB Power Delivery (PD)
+chargers do not work. The PMI8950 charger must ask the charger for 9 V, and
+mainline Linux has no driver for it.
+**How:** port the PMI8950 SMBCHG charger with HVDCP (Quick Charge) detection
+from the msm8953-mainline fork or the vendor kernel; add the DT node; read the
+input voltage through the PMI8950 ADC.
+**Done when:** with an 18 W Quick Charge 3.0 charger (USB-A port, USB-A to
+USB-C cable) the input reads 9 V and the drive spins up without PoE.
+
+## 9. Boot menu (optional)
 
 **Why:** choose an older NixOS generation at boot.
 **How:** an lk2nd board entry for the Cloud Key, then extlinux generations.
 
-## 9. Upstreaming
+## 10. Upstreaming
 
 Send the board DTS and the clock fix to the msm8953-mainline project and then
 to the kernel; send the hardware module to nixos-hardware.

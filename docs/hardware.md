@@ -16,7 +16,7 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 | RAM | 3 GB; 2.8 GB usable on mainline | works |
 | eMMC | 29.1 GiB, HS400, 47 GPT partitions, 4 MiB boot0/boot1, 4 MiB RPMB | works |
 | Ethernet | ASIX AX88179 (`0b95:1790`) behind a TI USB 3 hub (`0451:8440`/`8442`) | works at USB 2 speed |
-| SATA | ASMedia ASM1153E bridge (`174c:1153`), 2.5" bay | detected (no disk tested) |
+| SATA | ASMedia ASM1153E bridge (`174c:1153`), 2.5" bay (power: GPIO 101) | works on PoE (1 TB 2.5" disk seen, 931.5 GiB). On USB-C power the bridge reports "media removed": the disk does not spin up (stock firmware shows "bad USB-C power") |
 | microSD | slot, card detect GPIO 133 | enabled in DT, not tested |
 | PMIC | PM8953 + PMI8950 (RPM regulators, power key, RTC, ADC) | works (regulators, RTC, thermal alarm) |
 | Thermal | tsens, 9 zones; trips 80 C (passive), 100 C (critical) | works |
@@ -26,7 +26,7 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 | Watchdog | APSS watchdog | missing (no upstream DT node) |
 | Hardware RNG | qcom_rng | detected, not bound |
 | Serial console | header J22, 3.3 V TTL, 115200 8N1, `ttyMSM0` on mainline | pin order unknown |
-| USB-C | power input (9 V Quick Charge); data role unknown | not tested |
+| USB-C | power input. Needs a Quick Charge 2.0/3.0 charger (9 V, 2 A): the PMI8950 charger must ask the charger for 9 V. USB Power Delivery (PD) chargers and plain 5 V chargers give "bad USB-C power" on stock firmware. Mainline Linux has no PMI8950 charger driver yet, so NixOS cannot ask for 9 V | not supported under NixOS; use PoE |
 | Battery | revision dependent (630 mAh in the vendor DT; some units have none) | not tested |
 
 Network and SATA both sit on the USB 3 hub. The SuperSpeed root hub registers,
