@@ -54,6 +54,7 @@
       nixosModules.default = { lib, ... }: {
         imports = [ hw ];
         cloudkey.kernel = lib.mkDefault kernel;
+        cloudkey.linuxPackagesFor = lib.mkDefault pkgsCross.linuxPackagesFor;
       };
 
       lib = { inherit mkTestBootimg mkInstallImages; };

@@ -17,7 +17,7 @@ in
 {
   imports = [ ./boot/confirm-options.nix ./kernel-option.nix ];
 
-  boot.kernelPackages = pkgs.linuxPackagesFor config.cloudkey.kernel;
+  boot.kernelPackages = config.cloudkey.linuxPackagesFor config.cloudkey.kernel;
   boot.kernelParams = [ "console=ttyMSM0,115200n8" "loglevel=4" ];
 
   # Everything the boot needs is built into the kernel; no initrd modules.

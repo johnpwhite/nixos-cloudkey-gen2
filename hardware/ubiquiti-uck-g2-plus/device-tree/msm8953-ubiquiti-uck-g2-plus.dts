@@ -351,4 +351,18 @@
 
 &tlmm {
 	gpio-reserved-ranges = <0 4>, <135 4>;
+
+	/*
+	 * Backup-battery control, as the vendor driver drivers/misc/ext_bat.c
+	 * sets it at probe: GPIO 103 (bat-backup-en) and GPIO 104 (bat-off)
+	 * high. Held from early boot. Note: the 2.5-inch bay drive needs PoE
+	 * power; on USB-C the stock firmware reports "bad USB-C power" and the
+	 * drive does not spin up.
+	 */
+	bat-backup-hog {
+		gpio-hog;
+		gpios = <103 GPIO_ACTIVE_HIGH>, <104 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "bat-backup-en", "bat-off";
+	};
 };
