@@ -1,0 +1,39 @@
+From: nixos-cloudkey-gen2 <nixos-cloudkey-gen2@users.noreply.github.com>
+Subject: [PATCH] crypto: qcom-rng: register the PRNG block as hwrng
+
+Since the TRNG rework, "qcom,prng" binds but does nothing, so MSM8953 has
+no hardware RNG. Register it as a hwrng with half entropy credit.
+---
+--- a/drivers/crypto/qcom-rng.c	2026-11-28 14:04:20.181652040 +1100
++++ b/drivers/crypto/qcom-rng.c	2026-11-28 14:04:20.191652458 +1100
+@@ -37,6 +37,7 @@
+ 
+ struct qcom_rng_match_data {
+ 	bool hwrng_support;
++	unsigned short quality;	/* 0: QCOM_TRNG_QUALITY */
+ };
+ 
+ static int qcom_rng_read(struct qcom_rng *rng, u8 *data, unsigned int max)
+@@ -122,7 +123,7 @@
+ 	rng->hwrng.init = qcom_hwrng_init;
+ 	rng->hwrng.read = qcom_hwrng_read;
+ 	rng->hwrng.cleanup = qcom_hwrng_cleanup;
+-	rng->hwrng.quality = QCOM_TRNG_QUALITY;
++	rng->hwrng.quality = match_data->quality ?: QCOM_TRNG_QUALITY;
+ 	ret = devm_hwrng_register(&pdev->dev, &rng->hwrng);
+ 	if (ret)
+ 		dev_err(&pdev->dev, "Register hwrng failed: %d\n", ret);
+@@ -130,7 +131,12 @@
+ }
+ 
+ static struct qcom_rng_match_data qcom_prng_match_data = {
+-	.hwrng_support = false,
++	/*
++	 * The PRNG block (MSM8916/MSM8953 era) was /dev/hw_random in the
++	 * vendor kernels. Register it, but credit only half the entropy.
++	 */
++	.hwrng_support = true,
++	.quality = 512,
+ };
+ 
+ static struct qcom_rng_match_data qcom_prng_ee_match_data = {

@@ -1,0 +1,170 @@
+From: nixos-cloudkey-gen2 <nixos-cloudkey-gen2@users.noreply.github.com>
+Subject: [PATCH] staging: fbtft: add Visionox SP8110 OLED driver
+
+The front display of the Ubiquiti UniFi Cloud Key Gen2 Plus: 160x60,
+4-bit grey, SSD1322-class controller, on SPI. Same init sequence, column
+window and data format as the stock (vendor 3.18) fb_sp8110 driver.
+---
+--- a/drivers/staging/fbtft/Kconfig	2026-11-28 14:03:45.166189224 +1100
++++ b/drivers/staging/fbtft/Kconfig	2026-11-28 14:03:45.296194655 +1100
+@@ -126,6 +126,12 @@
+ 	help
+ 	  Framebuffer support for SSD1331
+ 
++config FB_TFT_SP8110
++	tristate "FB driver for the Visionox SP8110 OLED (Cloud Key Gen2 Plus)"
++	help
++	  Framebuffer support for the Visionox SP8110 160x60 grey OLED
++	  (SSD1322-class controller).
++
+ config FB_TFT_SSD1351
+ 	tristate "FB driver for the SSD1351 LCD Controller"
+ 	help
+--- a/drivers/staging/fbtft/Makefile	2026-11-28 14:03:45.289194363 +1100
++++ b/drivers/staging/fbtft/Makefile	2026-11-28 14:03:45.300194823 +1100
+@@ -28,6 +28,7 @@
+ obj-$(CONFIG_FB_TFT_SSD1306)     += fb_ssd1306.o
+ obj-$(CONFIG_FB_TFT_SSD1305)     += fb_ssd1325.o
+ obj-$(CONFIG_FB_TFT_SSD1331)     += fb_ssd1331.o
++obj-$(CONFIG_FB_TFT_SP8110)      += fb_sp8110.o
+ obj-$(CONFIG_FB_TFT_SSD1351)     += fb_ssd1351.o
+ obj-$(CONFIG_FB_TFT_ST7735R)     += fb_st7735r.o
+ obj-$(CONFIG_FB_TFT_ST7789V)     += fb_st7789v.o
+--- /dev/null
++++ b/drivers/staging/fbtft/fb_sp8110.c
+@@ -0,0 +1,135 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * FB driver for the Visionox SP8110 160x60 OLED (SSD1322-class controller,
++ * 4-bit grey), the front display of the Ubiquiti UniFi Cloud Key Gen2 Plus.
++ *
++ * Written for mainline from the behaviour of the stock fbtft driver
++ * "fb_sp8110" of the vendor 3.18 kernel (its source is not in the published
++ * GPL tree): same init sequence, column window and data format.
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/gpio/consumer.h>
++#include <linux/delay.h>
++
++#include "fbtft.h"
++
++#define DRVNAME		"fb_sp8110"
++#define WIDTH		160
++#define HEIGHT		60
++/* The panel's first pixel column is controller column 0x28 (4 px each). */
++#define COL_OFFSET	0x28
++
++static int init_display(struct fbtft_par *par)
++{
++	if (par->info->var.xres != WIDTH || par->info->var.yres != HEIGHT)
++		return -EINVAL;
++
++	par->fbtftops.reset(par);
++
++	write_reg(par, 0xfd, 0x12);		/* command unlock */
++	write_reg(par, 0xae);			/* display off */
++	write_reg(par, 0x15, COL_OFFSET, COL_OFFSET + WIDTH / 4 - 1);
++	write_reg(par, 0x75, 0x00, HEIGHT - 1);
++	write_reg(par, 0xa1, 0x00);		/* start line */
++	write_reg(par, 0xa2, 0x00);		/* display offset */
++	write_reg(par, 0xab, 0x01);		/* internal VDD regulator */
++	write_reg(par, 0xb1, 0xf1);		/* phase length */
++	write_reg(par, 0xb3, 0x50);		/* clock divider / oscillator */
++	write_reg(par, 0xb4, 0xa0, 0xb5);	/* display enhancement A */
++	write_reg(par, 0xb5, 0x00);		/* GPIO */
++	write_reg(par, 0xb6, 0x08);		/* second precharge period */
++	write_reg(par, 0xb9);			/* default grey table */
++	write_reg(par, 0xbb, 0x1f);		/* precharge voltage */
++	write_reg(par, 0xbe, 0x01);		/* VCOMH */
++	write_reg(par, 0xc1, 0x80);		/* contrast current */
++	write_reg(par, 0xc7, 0x0a);		/* master contrast */
++	write_reg(par, 0xca, HEIGHT - 1);	/* multiplex ratio */
++	write_reg(par, 0xd1, 0xa2, 0x20);	/* display enhancement B */
++	write_reg(par, 0xa6);			/* normal display */
++	write_reg(par, 0xaf);			/* display on */
++
++	return 0;
++}
++
++static int set_var(struct fbtft_par *par)
++{
++	switch (par->info->var.rotate) {
++	case 0:
++		write_reg(par, 0xa0, 0x24, 0x01);
++		break;
++	case 180:
++		write_reg(par, 0xa0, 0x36, 0x01);
++		break;
++	default:
++		return -EINVAL;
++	}
++	return 0;
++}
++
++static void set_addr_win(struct fbtft_par *par, int xs, int ys, int xe, int ye)
++{
++	write_reg(par, 0x15, ((xs + 3) >> 2) + COL_OFFSET,
++		  ((xe + 3) >> 2) + COL_OFFSET - 1);
++	write_reg(par, 0x75, ys, ye);
++	write_reg(par, 0x5c);			/* write RAM */
++}
++
++static int blank(struct fbtft_par *par, bool on)
++{
++	write_reg(par, on ? 0xae : 0xaf);
++	return 0;
++}
++
++/* RGB565 to 4-bit grey (luma). */
++static u8 rgb565_to_g4(u16 p)
++{
++	u32 r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
++	u32 y = (299 * (r << 3) + 587 * (g << 2) + 114 * (b << 3)) / 1000;
++
++	return y >> 4;
++}
++
++/* fbtft updates whole rows; pack two pixels into one byte. */
++static int write_vmem(struct fbtft_par *par, size_t offset, size_t len)
++{
++	u16 *vmem16 = (u16 *)(par->info->screen_buffer + offset);
++	u8 *buf = par->txbuf.buf;
++	size_t pixels = len / 2, i;
++	int ret;
++
++	if (pixels / 2 > par->txbuf.len)
++		return -EINVAL;
++	for (i = 0; i + 1 < pixels; i += 2)
++		*buf++ = (rgb565_to_g4(vmem16[i]) << 4) | rgb565_to_g4(vmem16[i + 1]);
++
++	gpiod_set_value(par->gpio.dc, 1);
++	ret = par->fbtftops.write(par, par->txbuf.buf, pixels / 2);
++	if (ret < 0)
++		dev_err(par->info->device, "write failed: %d\n", ret);
++	return ret;
++}
++
++static struct fbtft_display display = {
++	.regwidth = 8,
++	.width = WIDTH,
++	.height = HEIGHT,
++	.txbuflen = WIDTH * HEIGHT / 2,
++	.fps = 20,
++	.fbtftops = {
++		.write_vmem = write_vmem,
++		.init_display = init_display,
++		.set_var = set_var,
++		.set_addr_win = set_addr_win,
++		.blank = blank,
++	},
++};
++
++FBTFT_REGISTER_DRIVER(DRVNAME, "visionox,sp8110", &display);
++
++MODULE_ALIAS("spi:" DRVNAME);
++MODULE_ALIAS("spi:sp8110");
++MODULE_DESCRIPTION("Visionox SP8110 OLED fbtft driver");
++MODULE_LICENSE("GPL");

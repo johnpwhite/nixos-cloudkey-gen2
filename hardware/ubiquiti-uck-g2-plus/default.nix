@@ -15,7 +15,7 @@ let
   '';
 in
 {
-  imports = [ ./boot/confirm-options.nix ./kernel-option.nix ];
+  imports = [ ./boot/confirm-options.nix ./kernel-option.nix ./cpufreq.nix ./peripherals.nix ];
 
   boot.kernelPackages = config.cloudkey.linuxPackagesFor config.cloudkey.kernel;
   boot.kernelParams = [ "console=ttyMSM0,115200n8" "loglevel=4" ];
@@ -84,5 +84,8 @@ in
 
   hardware.enableRedistributableFirmware = lib.mkDefault false;
   hardware.deviceTree.enable = true;
+  # The board DTB is built apart from the kernel (kernel.nix `dtbs`), so a
+  # device-tree change needs no kernel rebuild.
+  hardware.deviceTree.package = lib.mkForce config.cloudkey.kernel.dtbs;
   nixpkgs.hostPlatform = "aarch64-linux";
 }

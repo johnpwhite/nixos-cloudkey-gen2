@@ -19,14 +19,32 @@ let
   };
   dtsName = "msm8953-ubiquiti-uck-g2-plus";
 
-  # Add our DTS and the clock patch to the source tree.
+  # The kernel source: upstream + patches/ (0001: USB3 pipe clock; 0002-0007:
+  # CPU frequency scaling from the msm8953-mainline fork; 0008: msm8953 USB3
+  # QMP PHY; 0009: PRNG as hwrng; 0010: front OLED driver). The board device
+  # tree is NOT in here: it is built by `dtbs` below, so a device-tree change
+  # does not rebuild the kernel.
   patchedSrc = pkgsBuild.runCommand "linux-${version}-cloudkey-src" { } ''
     mkdir src && tar -C src --strip-components=1 -xf ${src}
     cd src
-    patch -p1 < ${./patches/0001-clk-qcom-gcc-msm8953-usb3-pipe-clk-parent.patch}
-    cp ${./device-tree + "/${dtsName}.dts"} arch/arm64/boot/dts/qcom/${dtsName}.dts
-    echo 'dtb-$(CONFIG_ARCH_QCOM) += ${dtsName}.dtb' >> arch/arm64/boot/dts/qcom/Makefile
+    for p in ${./patches}/*.patch; do
+      echo "applying $(basename $p)"
+      patch -p1 --no-backup-if-mismatch < $p
+    done
     cd .. && mv src $out
+  '';
+
+  # The board DTB, from device-tree/ and the patched kernel's dtsi files.
+  dtbs = pkgsBuild.runCommand "${dtsName}-dtbs" {
+    nativeBuildInputs = [ pkgsBuild.dtc pkgsBuild.stdenv.cc ];
+  } ''
+    q=${patchedSrc}/arch/arm64/boot/dts/qcom
+    mkdir -p $out/qcom
+    cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp \
+      -I ${./device-tree} -I $q -I ${patchedSrc}/arch/arm64/boot/dts \
+      -I ${patchedSrc}/scripts/dtc/include-prefixes -I ${patchedSrc}/include \
+      ${./device-tree + "/${dtsName}.dts"} > board.dts
+    dtc -@ -I dts -O dtb -i $q -o $out/qcom/${dtsName}.dtb board.dts
   '';
 
   cc = pkgsCross.stdenv.cc;
@@ -55,5 +73,5 @@ in
   modDirVersion = "${version}-cloudkey";
   allowImportFromDerivation = true;   # NixOS reads the real .config
 }).overrideAttrs (old: {
-  passthru = (old.passthru or { }) // { inherit dtsName configfile; };
+  passthru = (old.passthru or { }) // { inherit dtsName configfile dtbs; };
 })

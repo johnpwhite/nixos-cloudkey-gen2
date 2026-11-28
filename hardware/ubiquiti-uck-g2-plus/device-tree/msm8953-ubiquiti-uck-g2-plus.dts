@@ -20,6 +20,10 @@
 #include "msm8953.dtsi"
 #include "pm8953.dtsi"
 #include "pmi8950.dtsi"
+#include "msm8953-cpufreq.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
 
 /delete-node/ &cont_splash_mem;
 /delete-node/ &qseecom_mem;
@@ -287,6 +291,12 @@
 };
 
 &usb3 {
+	/*
+	 * The mainline dtsi has no SuperSpeed PHY, so it makes the controller
+	 * use the UTMI clock as its pipe clock. That switches SuperSpeed off;
+	 * with the QMP PHY below the real pipe clock must be used.
+	 */
+	/delete-property/ qcom,select-utmi-as-pipe-clk;
 	status = "okay";
 };
 
@@ -320,7 +330,8 @@
  */
 &soc {
 	ssphy: phy@78000 {
-		compatible = "qcom,msm8996-qmp-usb3-phy";
+		/* patch 0008: QMP v2 layout, PCS at 0x800, vendor init tables */
+		compatible = "qcom,msm8953-qmp-usb3-phy";
 		reg = <0x00078000 0x9f8>;
 
 		clocks = <&gcc GCC_USB3_AUX_CLK>,
@@ -344,9 +355,87 @@
 	};
 };
 
-/* front-panel LEDs (LP5562 on i2c_5) and reset key pinctrl */
+/*
+ * APSS watchdog (vendor DTS: qcom,wdt@b017000). Bark interrupt SPI 3,
+ * bite SPI 4. systemd pets it (cloudkey watchdog option).
+ */
+&soc {
+	watchdog@b017000 {
+		compatible = "qcom,apss-wdt-msm8953", "qcom,kpss-wdt";
+		reg = <0x0b017000 0x1000>;
+		interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 4 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&sleep_clk>;
+		timeout-sec = <30>;
+	};
+};
+
+/* Front-panel LEDs: LP5562 on i2c_5 (vendor DTS: blue on channel 2, white
+ * on channel 3; channels 0 and 1 are not connected). */
 &i2c_5 {
 	status = "okay";
+
+	led-controller@30 {
+		compatible = "ti,lp5562";
+		reg = <0x30>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clock-mode = /bits/ 8 <2>;
+
+		led@2 {
+			reg = <2>;
+			chan-name = "blue";
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_STATUS;
+			led-cur = /bits/ 8 <0x20>;
+			max-cur = /bits/ 8 <0x60>;
+		};
+
+		led@3 {
+			reg = <3>;
+			chan-name = "white";
+			color = <LED_COLOR_ID_WHITE>;
+			function = LED_FUNCTION_STATUS;
+			led-cur = /bits/ 8 <0x20>;
+			max-cur = /bits/ 8 <0x60>;
+		};
+	};
+};
+
+/* Front OLED: Visionox SP8110, 160x60 grey (patch 0010, fb_sp8110). Wiring
+ * from the stock device tree: SPI mode 3, reset GPIO 35 (active low), D/C
+ * GPIO 87; avdd is pm8953_l10 (2.85 V) and dvdd pm8953_l5 (1.8 V), both on. */
+&spi_3 {
+	status = "okay";
+
+	display@0 {
+		compatible = "visionox,sp8110";
+		reg = <0>;
+		spi-max-frequency = <16000000>;
+		spi-cpol;
+		spi-cpha;
+		buswidth = <8>;
+		rotate = <180>;
+		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
+		dc-gpios = <&tlmm 87 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* WCNSS (Pronto) with its iris RF chip, for Bluetooth. Supplies as in the
+ * vendor DTS (and the Fairphone 3, also pm8953). The firmware is copied at
+ * boot from the stock rootfs (cloudkey firmware option); the names are the
+ * stock ones: wcnss.mdt and wlan/prima/WCNSS_qcom_wlan_nv.bin. */
+&wcnss {
+	vddpx-supply = <&pm8953_l5>;
+	status = "okay";
+};
+
+&wcnss_iris {
+	compatible = "qcom,wcn3680";
+	vddxo-supply = <&pm8953_l7>;
+	vddrfa-supply = <&pm8953_l19>;
+	vddpa-supply = <&pm8953_l9>;
+	vdddig-supply = <&pm8953_l5>;
 };
 
 &tlmm {
