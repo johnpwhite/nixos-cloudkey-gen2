@@ -54,7 +54,20 @@ info "memory: $(awk '/MemTotal/ { printf "%d MiB", $2 / 1024 }' /proc/meminfo) t
 for r in /sys/class/remoteproc/remoteproc*; do
 	[ -e "$r/name" ] && info "remoteproc $(cat "$r/name"): $(cat "$r/state")"
 done
-[ -e /sys/class/bluetooth/hci0 ] && pass "bluetooth: hci0 present" || fail "bluetooth: no hci0"
+# hci0 can exist while the controller never answered its first command
+# (WCNSS cold boot incomplete): then the management interface does not list
+# it and it has no address. Check the address, not only the device node.
+if [ ! -e /sys/class/bluetooth/hci0 ]; then
+	fail "bluetooth: no hci0"
+elif ! command -v btmgmt >/dev/null; then
+	info "bluetooth: hci0 present (btmgmt missing: address not checked)"
+else
+	addr=$(btmgmt -i hci0 info 2>/dev/null | awk '/addr /{print $2; exit}')
+	case "$addr" in
+	"" | 00:00:00:00:00:00) fail "bluetooth: hci0 present but not usable (no address; see issue 3)" ;;
+	*) pass "bluetooth: hci0 address $addr" ;;
+	esac
+fi
 
 # 6. Front display and LEDs
 [ -c /dev/fb0 ] && pass "display: /dev/fb0 ($(cat /sys/class/graphics/fb0/name 2>/dev/null)," \
