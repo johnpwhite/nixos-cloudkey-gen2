@@ -2,12 +2,20 @@
 
 In priority order. Each item says why it matters and what "done" means.
 
-## 1. SATA disk
+## 1. SATA disk: an SSD in the bay
 
-**Why:** the 2.5" bay is the natural place for data and logs.
-**How:** test the ASM1153E with UAS and with usb-storage, TRIM support, power
-loss behaviour.
-**Done when:** a disk survives a long read/write test and power cuts.
+**Why:** the 2.5" bay is the natural place for data and logs. A hard disk is
+too slow for a database: the 1 TB laptop disk in unit 1 does about 19 random
+4 KiB reads/s (fio, under load), so a 4 GB SQLite database made queries run
+for hours (73% I/O wait). The eMMC does about 7,400 random reads/s, but it
+also holds the system and wears with every write. Any SATA SSD does thousands.
+**How:** fit a 2.5" SATA SSD (256 GB is plenty for an appliance); move the
+ZFS pool across with `zfs send | zfs receive` (or a mirror attach and detach);
+test the ASM1153E with UAS and with usb-storage, TRIM (`autotrim`), power-loss
+behaviour.
+**Done when:** the pool is on the SSD, random 4 KiB reads are in the
+thousands per second, and the disk survives a long read/write test and power
+cuts.
 
 ## 2. Systemd stage 1
 
