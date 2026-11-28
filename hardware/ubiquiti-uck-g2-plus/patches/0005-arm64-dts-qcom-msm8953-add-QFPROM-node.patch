@@ -1,0 +1,42 @@
+From aca856fdf3f1330a8b291c1b91a8e2928d7f6ab4 Mon Sep 17 00:00:00 2001
+From: Vladimir Lypak <vladimir.lypak@gmail.com>
+Date: Sun, 20 Aug 2023 19:48:43 +0300
+Subject: [PATCH] arm64: dts: qcom: msm8953: add QFPROM node
+
+QFPROM is read only memory in SoC which contains its configuration.
+We need to access this memory for reading CPU speed bin fuse and other
+fuses used for programming Core Power Reduction controller.
+
+Signed-off-by: Vladimir Lypak <vladimir.lypak@gmail.com>
+---
+ arch/arm64/boot/dts/qcom/msm8953.dtsi | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8953.dtsi b/arch/arm64/boot/dts/qcom/msm8953.dtsi
+index be3d5014c3f412..1fc60419b5824d 100644
+--- a/arch/arm64/boot/dts/qcom/msm8953.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8953.dtsi
+@@ -482,6 +482,23 @@
+ 			status = "disabled";
+ 		};
+ 
++		qfprom: efuse@a4000 {
++			compatible = "qcom,qfprom";
++			reg = <0x000a4000 0x1000>;
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			cpu_speed_bin: cpu_speed_bin@125 {
++				reg = <0x125 1>;
++				bits = <0 3>;
++			};
++
++			cpr_efuse_revision: fusing_rev@23e {
++				reg = <0x23e 1>;
++				bits = <5 3>;
++			};
++		};
++
+ 		rng@e3000 {
+ 			compatible = "qcom,prng";
+ 			reg = <0x000e3000 0x1000>;

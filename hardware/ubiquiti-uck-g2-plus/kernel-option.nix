@@ -7,7 +7,8 @@
     type = lib.types.package;
     description = ''
       Linux kernel for the Cloud Key Gen2 Plus, built by ./kernel.nix (it must
-      carry passthru.dtsName). Set by nixosModules.default; override only to
+      carry passthru.dtsName and passthru.dtbs: the board DTB is built apart
+      from the kernel). Set by nixosModules.default; override only to
       test another kernel line.
     '';
   };

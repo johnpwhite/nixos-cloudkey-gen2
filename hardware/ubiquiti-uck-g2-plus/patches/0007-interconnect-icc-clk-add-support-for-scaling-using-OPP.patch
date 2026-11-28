@@ -1,0 +1,84 @@
+From 71b8e25779a768730fc57078dd660969ed316017 Mon Sep 17 00:00:00 2001
+From: Dmitry Baryshkov <dmitry.baryshkov@linaro.org>
+Date: Sun, 27 Aug 2023 14:50:15 +0300
+Subject: [PATCH] interconnect: icc-clk: add support for scaling using OPP
+
+Sometimes it might be required to scale the clock using the OPP
+framework (e.g. to scale regulators following the required clock rate).
+Extend the interconnec-clk framework to handle OPP case in addition to
+scaling the clock.
+
+Reviewed-by: Konrad Dybcio <konrad.dybcio@linaro.org>
+Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@linaro.org>
+---
+ drivers/interconnect/icc-clk.c   | 13 +++++++++++--
+ include/linux/interconnect-clk.h |  1 +
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/interconnect/icc-clk.c b/drivers/interconnect/icc-clk.c
+index 93c030608d3e0a..5633719b1bb552 100644
+--- a/drivers/interconnect/icc-clk.c
++++ b/drivers/interconnect/icc-clk.c
+@@ -7,10 +7,13 @@
+ #include <linux/device.h>
+ #include <linux/interconnect-clk.h>
+ #include <linux/interconnect-provider.h>
++#include <linux/pm_opp.h>
+ 
+ struct icc_clk_node {
++	struct device *dev;
+ 	struct clk *clk;
+ 	bool enabled;
++	bool opp;
+ };
+ 
+ struct icc_clk_provider {
+@@ -25,12 +28,16 @@ struct icc_clk_provider {
+ static int icc_clk_set(struct icc_node *src, struct icc_node *dst)
+ {
+ 	struct icc_clk_node *qn = src->data;
++	unsigned long rate = icc_units_to_bps(src->peak_bw);
+ 	int ret;
+ 
+ 	if (!qn || !qn->clk)
+ 		return 0;
+ 
+-	if (!src->peak_bw) {
++	if (qn->opp)
++		return dev_pm_opp_set_rate(qn->dev, rate);
++
++	if (!rate) {
+ 		if (qn->enabled)
+ 			clk_disable_unprepare(qn->clk);
+ 		qn->enabled = false;
+@@ -45,7 +52,7 @@ static int icc_clk_set(struct icc_node *src, struct icc_node *dst)
+ 		qn->enabled = true;
+ 	}
+ 
+-	return clk_set_rate(qn->clk, icc_units_to_bps(src->peak_bw));
++	return clk_set_rate(qn->clk, rate);
+ }
+ 
+ static int icc_clk_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
+@@ -107,7 +114,9 @@ struct icc_provider *icc_clk_register(struct device *dev,
+ 	icc_provider_init(provider);
+ 
+ 	for (i = 0, j = 0; i < num_clocks; i++) {
++		qp->clocks[i].dev = dev;
+ 		qp->clocks[i].clk = data[i].clk;
++		qp->clocks[i].opp = data[i].opp;
+ 
+ 		node = icc_node_create(first_id + data[i].master_id);
+ 		if (IS_ERR(node)) {
+diff --git a/include/linux/interconnect-clk.h b/include/linux/interconnect-clk.h
+index 9bcee3e9c56c2c..78c18987635802 100644
+--- a/include/linux/interconnect-clk.h
++++ b/include/linux/interconnect-clk.h
+@@ -13,6 +13,7 @@ struct icc_clk_data {
+ 	const char *name;
+ 	unsigned int master_id;
+ 	unsigned int slave_id;
++	bool opp;
+ };
+ 
+ struct icc_provider *icc_clk_register(struct device *dev,
