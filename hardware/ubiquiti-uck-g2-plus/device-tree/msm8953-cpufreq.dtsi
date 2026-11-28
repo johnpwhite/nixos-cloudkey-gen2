@@ -346,3 +346,13 @@
 			<&apcscc APCS_MAS_CCI
 			 &apcscc APCS_SLV_BIMC>;
 };
+
+/*
+ * Unit 1 (APQ8053, Cloud Key Gen2 Plus) resets within seconds at 2016 MHz
+ * (fused 955 mV), twice; 1804.8 MHz is stable under full load. The CPU
+ * table therefore stops at 1804.8 MHz.
+ */
+&cpu_opp {
+	/delete-node/ opp-2016000;
+	/delete-node/ opp-2208000;
+};

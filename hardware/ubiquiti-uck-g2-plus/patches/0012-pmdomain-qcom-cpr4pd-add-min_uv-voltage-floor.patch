@@ -1,0 +1,48 @@
+From: nixos-cloudkey-gen2 <nixos-cloudkey-gen2@users.noreply.github.com>
+Subject: [PATCH] pmdomain: qcom: cpr4pd: add a min_uv voltage floor
+
+On the Cloud Key Gen2 Plus (APQ8053) every CPU step whose fused voltage
+is below the APM threshold (850 mV) resets the unit within seconds;
+1804.8 MHz at 850 mV is stable under full load. min_uv lets the board
+keep the rail at or above the threshold (and mem-acc in its high-voltage
+setting) while frequency scaling still works.
+---
+--- a/drivers/pmdomain/qcom/cpr4pd.c	2026-11-28 17:50:02.935208304 +1100
++++ b/drivers/pmdomain/qcom/cpr4pd.c	2026-11-28 17:50:02.967209639 +1100
+@@ -39,6 +39,17 @@
+ #define CPR_NUM_REF_POINTS		4
+ #define CPR_INIT_VOLTAGE_STEP_UV	10000
+ #define CPR_VOLT_FLOOR_UV		500000U
++
++/*
++ * Voltage floor in uV (0: none). On some APQ8053 units the fused open-loop
++ * voltages below the APM threshold crash the CPUs (Cloud Key Gen2 Plus:
++ * 1804.8 MHz at 850 mV is stable, every lower step resets the unit). A
++ * floor at or above the APM threshold also keeps mem-acc in its
++ * high-voltage setting.
++ */
++static unsigned int min_uv;
++module_param(min_uv, uint, 0444);
++MODULE_PARM_DESC(min_uv, "lowest CPU rail voltage in uV (0: fuse values)");
+ #define CPR_VOLT_CEILING_UV		1065000U
+ #define CPR_FUSE_OFFSET_SIGN		BIT(5)
+ #define CPR_FUSE_OFFSET_MASK		GENMASK(4, 0)
+@@ -167,6 +178,9 @@
+ 
+ static void cpr_configure_mem_acc(struct cpr_drv *drv, u32 pstate)
+ {
++	if (min_uv && min_uv >= drv->info->apm_thr_uv)
++		pstate = max(pstate, 10368U);
++
+ 	if (drv->info->acc_use_apcs) {
+ 		u32 regs[5] = {0};
+ 		int i;
+@@ -225,7 +239,7 @@
+ 	uVolt = data->uV[i] + data->uV_step[i] * (pstate - data->pstates[i]);
+ 	uVolt = clamp(uVolt, data->uV[i], data->uV[i + 1]);
+ 	uVolt = roundup(uVolt, VREG_STEP_UV);
+-	return clamp(uVolt, CPR_VOLT_FLOOR_UV, CPR_VOLT_CEILING_UV);
++	return clamp(uVolt, max(CPR_VOLT_FLOOR_UV, min_uv), CPR_VOLT_CEILING_UV);
+ }
+ 
+ static int cpr_vreg_set_voltage(struct cpr_drv *drv, u32 uv)

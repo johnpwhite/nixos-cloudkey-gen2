@@ -120,7 +120,11 @@ in
           addr=$(echo "$mac" | awk -F: '{ v=strtonum("0x"$6)+1; printf "%s:%s:%s:%s:%s:%02x", $1,$2,$3,$4,$5, v%256 }')
           btmgmt -i hci0 power off || true
           btmgmt -i hci0 public-addr "$addr"
-          btmgmt -i hci0 power on
+          # Setting the address re-registers the controller for a moment.
+          for i in $(seq 10); do
+            btmgmt -i hci0 power on 2>&1 | grep -q "Invalid Index" || break
+            sleep 1
+          done
         '';
       };
     })

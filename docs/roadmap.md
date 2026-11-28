@@ -2,60 +2,41 @@
 
 In priority order. Each item says why it matters and what "done" means.
 
-## 1. CPU frequency scaling
-
-**Why:** the CPUs run at the bootloader's clock. Boot takes about 4 minutes,
-SSH handshakes take tens of seconds, compression runs at about 1 MB/s.
-**How:** carry the msm8953-mainline fork's APCS clock, CPR4 and OPP patches
-on 6.18 LTS, add the OPP table to the Cloud Key DTS, add CPU cooling maps to
-the thermal zones.
-**Done when:** `/sys/devices/system/cpu/cpu0/cpufreq` exists, the clock
-scales under load, the full-load thermal test stays below the passive trip.
-
-## 2. USB 3 SuperSpeed
-
-**Why:** Ethernet and SATA share the USB 3 hub but run at 480 Mbit/s.
-**How:** debug the QMP PHY node and the pipe clock against the vendor DTS;
-check the hub's VBUS and reset GPIOs.
-**Done when:** the AX88179 and the SATA bridge enumerate at 5000M and Ethernet
-passes about 900 Mbit/s.
-
-## 3. SATA disk
+## 1. SATA disk
 
 **Why:** the 2.5" bay is the natural place for data and logs.
 **How:** test the ASM1153E with UAS and with usb-storage, TRIM support, power
 loss behaviour.
 **Done when:** a disk survives a long read/write test and power cuts.
 
-## 4. Watchdog
-
-**Why:** an appliance must reboot itself after a hang.
-**How:** add the APSS watchdog node to the DTS (vendor DTS as reference);
-enable `systemd.watchdog.runtimeTime` only after shutdown and update tests.
-**Done when:** a forced hang reboots the unit.
-
-## 5. Systemd stage 1
+## 2. Systemd stage 1
 
 **Why:** NixOS 26.05 deprecates the scripted initrd (removal in 26.11). The
 stage-1 failure hook (restore recovery image) lives there.
 **Done when:** the hook runs as a systemd-initrd unit and the forced-failure
 test passes.
 
-## 6. Front display, LEDs, reset button actions
+## 3. Reset button actions
 
-**Why:** status at a glance without a network.
-**How:** SP8110 OLED on SPI3 (no mainline driver; vendor `fb_sp8110` as
-reference, likely a small DRM/fbtft driver), LP5562 LEDs on I2C 5 (mainline
-driver exists, needs DT nodes).
-**Done when:** a userspace service can draw text and set LED colours.
+**Why:** a short press could show the status page, a long press reboot.
+**Done when:** a service acts on the GPIO 93 key (input event).
 
-## 7. Serial console
+## 4. CPU: the 2016 MHz step and lower voltages
+
+**Why:** unit 1 resets at 2016 MHz and at any step below 850 mV, so it runs
+at most 1804.8 MHz with an 850 mV floor. Other units, or the fork's newer CPR
+data, may allow more speed and less power.
+**How:** test with a serial console attached (item 5); compare the speed-bin
+and CPR fuse handling with the vendor kernel.
+**Done when:** the cause is known, and the table and floor follow it.
+
+## 5. Serial console
 
 **Why:** the only way to see a kernel that hangs before userspace.
 **How:** confirm the J22 pin order with a multimeter (3.3 V TTL, 115200 8N1).
 **Done when:** the pinout is documented with a photo.
 
-## 8. USB-C power (Quick Charge)
+## 6. USB-C power (Quick Charge)
 
 **Why:** today the unit needs PoE. On USB-C the input stays at 5 V, and the
 2.5" drive does not spin up (stock firmware shows "bad USB-C power"). Ubiquiti
@@ -68,15 +49,22 @@ input voltage through the PMI8950 ADC.
 **Done when:** with an 18 W Quick Charge 3.0 charger (USB-A port, USB-A to
 USB-C cable) the input reads 9 V and the drive spins up without PoE.
 
-## 9. Boot menu (optional)
+## 7. Wi-Fi
+
+**Why:** the WCNSS core that gives Bluetooth also has Wi-Fi (`wlan0`,
+wcn36xx); it is not tested.
+**Done when:** `wlan0` joins a network and passes traffic.
+
+## 8. Boot menu (optional)
 
 **Why:** choose an older NixOS generation at boot.
 **How:** an lk2nd board entry for the Cloud Key, then extlinux generations.
 
-## 10. Upstreaming
+## 9. Upstreaming
 
-Send the board DTS and the clock fix to the msm8953-mainline project and then
-to the kernel; send the hardware module to nixos-hardware.
+Send the board DTS, the clock fix, the msm8953 USB3 QMP PHY entry, the
+qcom-spmi-pmic `qcom,pm8953` entry and the SP8110 driver to the kernel (or the
+msm8953-mainline project first); send the hardware module to nixos-hardware.
 
 ## Done
 
@@ -84,3 +72,19 @@ to the kernel; send the hardware module to nixos-hardware.
 - Read-only backup and verification tools; hands-free return to recovery.
 - Boot-level rollback, tested by forcing a failure.
 - nftables firewall, zram swap, full-load thermal test at the stock clock.
+- CPU frequency scaling (November 2026): 652.8-1804.8 MHz, schedutil, on at
+  boot. Step test (each step idle and full load) and a 30-minute full-load
+  soak (76-77 °C, below the 80 °C trip). A fixed CPU test runs 2.2 times
+  faster than at the bootloader clock.
+- USB 3 SuperSpeed: Ethernet and SATA at 5000M; Ethernet 833 Mbit/s in, 827
+  Mbit/s out (iperf3, 2 streams); disk read 68 MB/s.
+- Watchdog: `/dev/watchdog0`, armed by systemd (`cloudkey.watchdog`); a stop
+  of petting resets the unit in about 35 s and it boots normally.
+- Memory: 2.9 GB usable (modem, audio DSP and video regions given back);
+  2.1 GB random fill read back twice.
+- Bluetooth: WCNSS boots from the unit's own stock firmware; `hci0` with an
+  address, LE scan finds devices (`cloudkey.bluetooth`).
+- Front display and LEDs: `fb_sp8110` text console with a status page
+  (`cloudkey.display`); white and blue LEDs with triggers (`cloudkey.leds`).
+- Hardware RNG: `qcom_hwrng` in `/dev/hwrng`.
+- On-device check: `tests/hardware/check-peripherals.sh`.
