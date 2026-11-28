@@ -28,6 +28,19 @@
 /delete-node/ &cont_splash_mem;
 /delete-node/ &qseecom_mem;
 
+/*
+ * Memory for parts this board does not have or use, given back to Linux
+ * (about 131 MiB): the APQ8053 has no modem (mpss 106 MiB, mba 1 MiB), the
+ * audio DSP is unused (adsp 17 MiB), and no video codec runs (venus 7 MiB).
+ * The processors that would use them are removed with them.
+ */
+/delete-node/ &mpss;
+/delete-node/ &mpss_mem;
+/delete-node/ &mba_mem;
+/delete-node/ &lpass;
+/delete-node/ &adsp_fw_mem;
+/delete-node/ &venus_mem;
+
 / {
 	model = "Ubiquiti Networks, Inc. APQ8053 CloudKey Plus";
 	compatible = "ubiquiti,uck-g2-plus", "qcom,msm8953";
@@ -56,8 +69,9 @@
 			no-map;
 		};
 
+		/* Vendor size (20 MiB); 32 MiB ran into the ramoops region. */
 		cont_splash_mem: cont-splash@90001000 {
-			reg = <0x0 0x90001000 0x0 0x02000000>;
+			reg = <0x0 0x90001000 0x0 0x013ff000>;
 			no-map;
 		};
 

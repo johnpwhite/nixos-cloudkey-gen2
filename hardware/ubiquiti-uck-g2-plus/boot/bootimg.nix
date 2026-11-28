@@ -8,7 +8,8 @@
 pkgsBuild.runCommand name {
   nativeBuildInputs = [ pkgsBuild.android-tools pkgsBuild.gzip ];
 } ''
-  dtb=${kernel}/dtbs/qcom/${kernel.dtsName}.dtb
+  # The board DTB is built apart from the kernel (kernel.nix `dtbs`).
+  dtb=${kernel.dtbs}/qcom/${kernel.dtsName}.dtb
   [ -f "$dtb" ] || { echo "missing DTB $dtb"; exit 1; }
   gzip -9n -c ${kernel}/Image > Image.gz
   cat Image.gz "$dtb" > Image.gz-dtb

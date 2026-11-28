@@ -21,7 +21,7 @@ let
 
   # The kernel source: upstream + patches/ (0001: USB3 pipe clock; 0002-0007:
   # CPU frequency scaling from the msm8953-mainline fork; 0008: msm8953 USB3
-  # QMP PHY; 0009: PRNG as hwrng; 0010: front OLED driver). The board device
+  # QMP PHY; 0009: PRNG as hwrng; 0010: front OLED driver; 0011: keep cpufreq-dt-platdev off msm8953). The board device
   # tree is NOT in here: it is built by `dtbs` below, so a device-tree change
   # does not rebuild the kernel.
   patchedSrc = pkgsBuild.runCommand "linux-${version}-cloudkey-src" { } ''

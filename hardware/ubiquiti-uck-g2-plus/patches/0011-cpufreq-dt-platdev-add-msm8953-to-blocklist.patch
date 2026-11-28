@@ -1,0 +1,25 @@
+From 01c3cb82ae943878e953af127bee497ec67d6660 Mon Sep 17 00:00:00 2001
+From: Vladimir Lypak <vladimir.lypak@gmail.com>
+Date: Sun, 1 Oct 2023 19:36:51 +0300
+Subject: [PATCH] cpufreq: dt-platdev: add msm8953 and compatible SoCs to
+ blocklist
+
+Signed-off-by: Vladimir Lypak <vladimir.lypak@gmail.com>
+---
+ drivers/cpufreq/cpufreq-dt-platdev.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/cpufreq/cpufreq-dt-platdev.c b/drivers/cpufreq/cpufreq-dt-platdev.c
+index cd1816a12bb996..21f0112c0b739e 100644
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -152,6 +152,9 @@ static const struct of_device_id blocklist[] __initconst = {
+ 	{ .compatible = "qcom,apq8096", },
+ 	{ .compatible = "qcom,msm8909", },
+ 	{ .compatible = "qcom,msm8996", },
++	{ .compatible = "qcom,msm8953", },
++	{ .compatible = "qcom,sdm450", },
++	{ .compatible = "qcom,sdm632", },
+ 	{ .compatible = "qcom,msm8998", },
+ 	{ .compatible = "qcom,qcm2290", },
+ 	{ .compatible = "qcom,qcm6490", },

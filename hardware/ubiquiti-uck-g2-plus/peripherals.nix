@@ -41,6 +41,16 @@ in
       '';
     };
 
+    leds = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { white = "default-on"; blue = "none"; };
+      description = ''
+        Trigger for each front LED (LP5562 channels "white" and "blue"), for
+        example "default-on", "heartbeat", "timer" or "none". Other services
+        can still write /sys/class/leds/<name>/brightness.
+      '';
+    };
+
     watchdog.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -53,7 +63,10 @@ in
 
   config = lib.mkMerge [
     (lib.mkIf cfg.stockFirmware.enable {
-      boot.kernelParams = [ "firmware_class.path=${fwDir}" ];
+      # NixOS sets firmware_class.path to its own firmware folder at run time,
+      # so a kernel parameter does not stick; the kernel also always searches
+      # /lib/firmware, so that is linked here.
+      systemd.tmpfiles.rules = [ "d ${fwDir} 0755 root root -" "L+ /lib/firmware - - - - ${fwDir}" ];
       systemd.services.cloudkey-stock-firmware = {
         description = "Copy WCNSS firmware from the stock rootfs partition (read-only)";
         wantedBy = [ "multi-user.target" ];
@@ -79,8 +92,8 @@ in
           done
           # The WCNSS remoteproc may have tried before the files were here.
           for r in /sys/class/remoteproc/remoteproc*; do
-            [ -e "$r/name" ] || continue
-            if grep -q wcnss "$r/name" && grep -qx offline "$r/state"; then
+            [ -e "$r/firmware" ] || continue
+            if grep -qx wcnss.mdt "$r/firmware" && grep -qx offline "$r/state"; then
               echo start > "$r/state" || true
             fi
           done
@@ -146,6 +159,12 @@ in
         '';
       };
     })
+
+    {
+      services.udev.extraRules = lib.concatStrings (lib.mapAttrsToList (name: trigger: ''
+        ACTION=="add", SUBSYSTEM=="leds", KERNEL=="${name}", ATTR{trigger}="${trigger}"
+      '') cfg.leds);
+    }
 
     (lib.mkIf cfg.watchdog.enable {
       systemd.settings.Manager = {

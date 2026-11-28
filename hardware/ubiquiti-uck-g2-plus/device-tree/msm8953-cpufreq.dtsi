@@ -224,8 +224,20 @@
 	};
 };
 
+/*
+ * The PMIC driver (qcom-spmi-pmic) knows "qcom,pm8950" as a two-ID PMIC but
+ * has no "qcom,pm8953" entry, so pmic@1 fell back to the one-ID default,
+ * read revision registers its ID does not have, and failed (-ENODEV): no
+ * regulators, so no CPR and no CPU clock. PM8953 has the same two-ID layout;
+ * the pm8950 fallback makes pmic@1 take its revision from pmic@0.
+ */
+&{/soc@0/spmi@200f000/pmic@0} {
+	compatible = "qcom,pm8953", "qcom,pm8950", "qcom,spmi-pmic";
+};
+
 /* APC rail (PMIC SMPS5), driven over SPMI (no SAW link, as in the fork). */
 &{/soc@0/spmi@200f000/pmic@1} {
+	compatible = "qcom,pm8953", "qcom,pm8950", "qcom,spmi-pmic";
 	spmi_regulators: regulators {
 		compatible = "qcom,pm8950-regulators";
 

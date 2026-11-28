@@ -13,25 +13,28 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 |---|---|---|
 | SoC | Qualcomm APQ8053 (MSM8953 family, "Snapdragon 625"), socinfo id 304, rev 1.1 | works |
 | CPU | 8 × Cortex-A53 r0p4; fp asimd aes pmull sha1 sha2 crc32 | works; clock fixed at the bootloader rate (no cpufreq yet) |
-| RAM | 3 GB; 2.8 GB usable on mainline | works |
+| RAM | 3 GB; 2.9 GB usable on mainline (modem, audio DSP and video firmware regions given back: the APQ8053 has no modem) | works (2.1 GB random fill, read back twice, no fault) |
 | eMMC | 29.1 GiB, HS400, 47 GPT partitions, 4 MiB boot0/boot1, 4 MiB RPMB | works |
-| Ethernet | ASIX AX88179 (`0b95:1790`) behind a TI USB 3 hub (`0451:8440`/`8442`) | works at USB 2 speed |
-| SATA | ASMedia ASM1153E bridge (`174c:1153`), 2.5" bay (power: GPIO 101) | works on PoE (1 TB 2.5" disk seen, 931.5 GiB). On USB-C power the bridge reports "media removed": the disk does not spin up (stock firmware shows "bad USB-C power") |
+| Ethernet | ASIX AX88179 (`0b95:1790`) behind a TI USB 3 hub (`0451:8440`/`8442`) | works at USB 3 (5000M), 1000 Mbit/s link (patch 0008, DTS: no `select-utmi-as-pipe-clk`) |
+| SATA | ASMedia ASM1153E bridge (`174c:1153`), 2.5" bay (power: GPIO 101) | works at USB 3 (5000M; 68 MB/s sequential read from a 1 TB 2.5" disk) on PoE (1 TB 2.5" disk seen, 931.5 GiB). On USB-C power the bridge reports "media removed": the disk does not spin up (stock firmware shows "bad USB-C power") |
 | microSD | slot, card detect GPIO 133 | enabled in DT, not tested |
 | PMIC | PM8953 + PMI8950 (RPM regulators, power key, RTC, ADC) | works (regulators, RTC, thermal alarm) |
 | Thermal | tsens, 9 zones; trips 80 C (passive), 100 C (critical) | works |
-| Display | Visionox SP8110 OLED, 160×60, on SPI3 | missing |
-| LEDs | LP5562 on I2C 5 | missing |
+| Display | Visionox SP8110 OLED, 160×60, 4-bit grey, SSD1322-class controller, on SPI3 (reset GPIO 35, D/C GPIO 87) | works: `/dev/fb0` (patch 0010, `fb_sp8110`), 20×7 text console with a status page (`cloudkey.display`) |
+| LEDs | LP5562 on I2C 5, address 0x30: white (channel 3), blue (channel 2) | works: `/sys/class/leds/{white,blue}` (`cloudkey.leds` sets triggers) |
 | Reset button | GPIO 93 | works (input key) |
-| Watchdog | APSS watchdog | missing (no upstream DT node) |
-| Hardware RNG | qcom_rng | detected, not bound |
+| Watchdog | APSS watchdog at 0xb017000 | works: `/dev/watchdog0`; a stop of petting resets the unit in about 35 s and it boots normally (`cloudkey.watchdog` arms it from systemd) |
+| Bluetooth (and Wi-Fi) | WCNSS (Pronto) core + iris RF chip (wcn3680 family) | works: `hci0` (btqcomsmd), also `wlan0` (wcn36xx, not tested). Firmware is proprietary: `cloudkey.stockFirmware` copies it at boot from the unit's own stock rootfs partition (read-only) |
+| Hardware RNG | Qualcomm PRNG at 0xe3000 | works: `qcom_hwrng` in `/dev/hwrng` (patch 0009, half entropy credit) |
 | Serial console | header J22, 3.3 V TTL, 115200 8N1, `ttyMSM0` on mainline | pin order unknown |
 | USB-C | power input. Needs a Quick Charge 2.0/3.0 charger (9 V, 2 A): the PMI8950 charger must ask the charger for 9 V. USB Power Delivery (PD) chargers and plain 5 V chargers give "bad USB-C power" on stock firmware. Mainline Linux has no PMI8950 charger driver yet, so NixOS cannot ask for 9 V | not supported under NixOS; use PoE |
 | Battery | revision dependent (630 mAh in the vendor DT; some units have none) | not tested |
 
-Network and SATA both sit on the USB 3 hub. The SuperSpeed root hub registers,
-but the hub's SuperSpeed side does not enumerate yet, so both run at
-480 Mbit/s ([roadmap](roadmap.md)).
+Network and SATA both sit on the USB 3 hub. Both run at SuperSpeed since two
+fixes: the mainline dtsi made the controller take the UTMI clock as its pipe
+clock (`qcom,select-utmi-as-pipe-clk`, deleted in our DTS), and the USB3 QMP
+PHY needs its own driver entry (patch 0008: the MSM8996 register layout, but
+the PCS block at 0x800 and the init values from the vendor device tree).
 
 ## Partition map
 
@@ -58,8 +61,22 @@ but the hub's SuperSpeed side does not enumerate yet, so both run at
 
 - Upstream Linux already supports the MSM8953 SoC well (clocks, pins, eMMC,
   USB, thermal, regulators, SPMI). It has no board file for the Cloud Key.
-- This repository adds `msm8953-ubiquiti-uck-g2-plus.dts` and one clock fix
-  (`gcc_usb3_pipe_clk` gets its PHY parent), both from jmewing/uckp-gen2.
+- This repository adds `msm8953-ubiquiti-uck-g2-plus.dts` (from
+  jmewing/uckp-gen2, extended) and `msm8953-cpufreq.dtsi`, and the kernel
+  patches in `hardware/ubiquiti-uck-g2-plus/patches/`:
+  - 0001: `gcc_usb3_pipe_clk` gets its PHY parent (jmewing/uckp-gen2);
+  - 0002-0007, 0011: CPU frequency scaling, from the msm8953-mainline fork
+    (APCS clock, CPR4, cpufreq match, QFPROM, icc-clk OPP, platdev blocklist);
+  - 0008: the MSM8953 USB3 QMP PHY;
+  - 0009: the PRNG as a hardware RNG;
+  - 0010: the front OLED (fbtft `fb_sp8110`, written from the stock driver's
+    behaviour).
+- The board DTB is built apart from the kernel (`kernel.nix` `dtbs`), so a
+  device-tree change does not rebuild the kernel.
+- Mainline's PMIC driver has no `qcom,pm8953` entry; the DTS adds the
+  `qcom,pm8950` fallback so the second PMIC ID (regulators) probes.
+- Do not read raw QFPROM outside the defined cells: reading near offset 0x124
+  through `/sys/bus/nvmem/devices/qfprom0/nvmem` reset the unit (secure fault).
 - The bootloader picks the DTB by `qcom,msm-id = <304 0>` and
   `qcom,board-id = <250 0>`; a wrong id stops the boot.
 - Everything the boot needs is built in; the initrd loads no modules.
