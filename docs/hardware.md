@@ -12,7 +12,7 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 | Part | Detail | Mainline status |
 |---|---|---|
 | SoC | Qualcomm APQ8053 (MSM8953 family, "Snapdragon 625"), socinfo id 304, rev 1.1 | works |
-| CPU | 8 × Cortex-A53 r0p4; fp asimd aes pmull sha1 sha2 crc32; one shared PLL, one cpufreq policy | works: 652.8-1804.8 MHz, schedutil (patches 0002-0007, 0011, 0012). The bootloader leaves 1497.6 MHz at 870 mV. Unit 1 resets at any step below 850 mV and at 2016 MHz, so the CPR voltage floor is 850 mV and the table stops at 1804.8 MHz |
+| CPU | 8 × Cortex-A53 r0p4; fp asimd aes pmull sha1 sha2 crc32; one shared PLL, one cpufreq policy | works: 652.8-1804.8 MHz, schedutil (patches 0002-0007, 0011, 0012). The bootloader leaves 1497.6 MHz at 870 mV. Unit 1 resets at any step below 850 mV and at 2016 MHz, so the CPR voltage floor is 855 mV (one regulator step above) and the table stops at 1804.8 MHz |
 | RAM | 3 GB; 2.9 GB usable on mainline (modem, audio DSP and video firmware regions given back: the APQ8053 has no modem) | works (2.1 GB random fill, read back twice, no fault) |
 | eMMC | 29.1 GiB, HS400, 47 GPT partitions, 4 MiB boot0/boot1, 4 MiB RPMB | works |
 | Ethernet | ASIX AX88179 (`0b95:1790`) behind a TI USB 3 hub (`0451:8440`/`8442`) | works at USB 3 (5000M), 1000 Mbit/s link (patch 0008, DTS: no `select-utmi-as-pipe-clk`) |

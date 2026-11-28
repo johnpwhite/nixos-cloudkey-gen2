@@ -24,7 +24,7 @@ test passes.
 ## 4. CPU: the 2016 MHz step and lower voltages
 
 **Why:** unit 1 resets at 2016 MHz and at any step below 850 mV, so it runs
-at most 1804.8 MHz with an 850 mV floor. Other units, or the fork's newer CPR
+at most 1804.8 MHz with an 855 mV floor (one step above 850 mV). Other units, or the fork's newer CPR
 data, may allow more speed and less power.
 **How:** test with a serial console attached (item 5); compare the speed-bin
 and CPR fuse handling with the vendor kernel.
@@ -81,7 +81,8 @@ msm8953-mainline project first); send the hardware module to nixos-hardware.
 - Watchdog: `/dev/watchdog0`, armed by systemd (`cloudkey.watchdog`); a stop
   of petting resets the unit in about 35 s and it boots normally.
 - Memory: 2.9 GB usable (modem, audio DSP and video regions given back);
-  2.1 GB random fill read back twice.
+  2.1 GB random fill read back twice, and a 75-minute soak (75 rounds, 0
+  errors).
 - Bluetooth: WCNSS boots from the unit's own stock firmware; `hci0` with an
   address, LE scan finds devices (`cloudkey.bluetooth`).
 - Front display and LEDs: `fb_sp8110` text console with a status page

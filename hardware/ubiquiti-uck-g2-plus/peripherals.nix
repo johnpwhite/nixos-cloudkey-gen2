@@ -70,7 +70,7 @@ in
       systemd.services.cloudkey-stock-firmware = {
         description = "Copy WCNSS firmware from the stock rootfs partition (read-only)";
         wantedBy = [ "multi-user.target" ];
-        after = [ "local-fs.target" "systemd-udev-settle.service" ];
+        after = [ "local-fs.target" ];
         serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
         path = pathFor;
         script = ''
@@ -85,15 +85,17 @@ in
           trap 'umount "$mnt"; rmdir "$mnt"' EXIT
           install -d -m 755 ${fwDir}/wlan/prima
           for f in "$mnt"/lib/firmware/wcnss.*; do
+            [ -e "$f" ] || continue
             cmp -s "$f" ${fwDir}/''${f##*/} || install -m 644 "$f" ${fwDir}/
           done
           for f in "$mnt"/lib/firmware/wlan/prima/*; do
+            [ -e "$f" ] || continue
             cmp -s "$f" ${fwDir}/wlan/prima/''${f##*/} || install -m 644 "$f" ${fwDir}/wlan/prima/
           done
           # The WCNSS remoteproc may have tried before the files were here.
           for r in /sys/class/remoteproc/remoteproc*; do
             [ -e "$r/firmware" ] || continue
-            if grep -qx wcnss.mdt "$r/firmware" && grep -qx offline "$r/state"; then
+            if grep -qx wcnss.mdt "$r/firmware" && grep -qxE "offline|crashed" "$r/state"; then
               echo start > "$r/state" || true
             fi
           done
@@ -104,10 +106,18 @@ in
     (lib.mkIf cfg.bluetooth.enable {
       hardware.bluetooth.enable = true;
       hardware.bluetooth.powerOnBoot = true;
+      # systemd's own rules give hci0 a device unit; also pull the address
+      # service in each time it appears.
+      services.udev.extraRules = ''
+        ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci0", ENV{SYSTEMD_WANTS}+="cloudkey-bt-address.service"
+      '';
       systemd.services.cloudkey-bt-address = {
         description = "Give the WCNSS Bluetooth controller an address";
+        # Runs at boot and again each time hci0 appears (WCNSS restart, driver
+        # reload): the controller forgets its address then.
         wantedBy = [ "bluetooth.target" ];
-        after = [ "bluetooth.service" "cloudkey-stock-firmware.service" ];
+        bindsTo = [ "sys-subsystem-bluetooth-devices-hci0.device" ];
+        after = [ "bluetooth.service" "cloudkey-stock-firmware.service" "sys-subsystem-bluetooth-devices-hci0.device" ];
         requires = [ "bluetooth.service" ];
         serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
         path = [ pkgs.bluez pkgs.coreutils pkgs.gawk ];
@@ -115,7 +125,8 @@ in
           set -eu
           for i in $(seq 60); do [ -e /sys/class/bluetooth/hci0 ] && break; sleep 1; done
           [ -e /sys/class/bluetooth/hci0 ] || { echo "no hci0"; exit 1; }
-          iface=$(ls /sys/class/net | grep -E '^en' | head -1)
+          iface=$(ls /sys/class/net | grep -E "^en" | sort | head -1)
+          [ -n "$iface" ] || { echo "no Ethernet interface for the address"; exit 1; }
           mac=$(cat /sys/class/net/$iface/address)
           addr=$(echo "$mac" | awk -F: '{ v=strtonum("0x"$6)+1; printf "%s:%s:%s:%s:%s:%02x", $1,$2,$3,$4,$5, v%256 }')
           btmgmt -i hci0 power off || true

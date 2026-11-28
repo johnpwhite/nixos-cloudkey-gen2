@@ -40,9 +40,9 @@ done
 
 # 3. Watchdog
 if [ -c /dev/watchdog0 ]; then
-	pass "watchdog: /dev/watchdog0 ($(cat /sys/class/watchdog/watchdog0/identity 2>/dev/null)," \
-		"timeout $(cat /sys/class/watchdog/watchdog0/timeout 2>/dev/null) s," \
-		"state $(cat /sys/class/watchdog/watchdog0/state 2>/dev/null))"
+	# The kernel has no watchdog sysfs attributes (WATCHDOG_SYSFS off), and
+	# systemd holds the device open, so report the systemd setting.
+	pass "watchdog: /dev/watchdog0, systemd $(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null || echo unknown)"
 else
 	fail "watchdog: no /dev/watchdog0"
 fi

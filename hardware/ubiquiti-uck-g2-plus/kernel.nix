@@ -29,7 +29,7 @@ let
     cd src
     for p in ${./patches}/*.patch; do
       echo "applying $(basename $p)"
-      patch -p1 --no-backup-if-mismatch < $p
+      patch -p1 --fuzz=0 --no-backup-if-mismatch < $p
     done
     cd .. && mv src $out
   '';

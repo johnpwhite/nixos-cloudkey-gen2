@@ -1,7 +1,7 @@
 # CPU frequency scaling (device-tree/msm8953-cpufreq.dtsi, patches 0002-0007, 0011, 0012).
 #
 # The three drivers are modules. With cloudkey.cpufreq.enable (default true,
-# tested on unit 1: 652.8-1804.8 MHz with the 850 mV floor) they load at boot.
+# tested on unit 1: 652.8-1804.8 MHz with the 855 mV floor) they load at boot.
 # While the option is false they do
 # not load by themselves; load them by hand to test:
 #   modprobe cpr4pd; modprobe apcs-msm8953; modprobe qcom-cpufreq-nvmem
@@ -24,9 +24,11 @@ in
 
   options.cloudkey.cpufreq.minMicrovolts = lib.mkOption {
     type = lib.types.ints.unsigned;
-    default = 850000;
+    default = 855000;
     description = ''
-      Lowest CPU rail voltage (cpr4pd min_uv, patch 0012). Unit 1 resets
+      Lowest CPU rail voltage (cpr4pd min_uv, patch 0012). 855 mV is one
+      regulator step above the 850 mV APM threshold, so the memory arrays
+      stay on the CPU rail and mem-acc matches. Unit 1 resets
       within seconds at any step whose fused voltage is below the 850 mV APM
       threshold, and is stable at 1804.8 MHz / 850 mV under full load. 0 uses
       the fused voltages.
