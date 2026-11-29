@@ -92,7 +92,9 @@ msm8953-mainline project first); send the hardware module to nixos-hardware.
   2.1 GB random fill read back twice, and a 75-minute soak (75 rounds, 0
   errors).
 - Bluetooth: WCNSS boots from the unit's own stock firmware; `hci0` with an
-  address, LE scan finds devices (`cloudkey.bluetooth`).
+  address, LE scan finds devices (`cloudkey.bluetooth`). Reliable at full CPU
+  speed since patches 0013 and 0014 (4 of 4 boots, 5 of 5 driver rebinds at
+  1804.8 MHz).
 - Front display and LEDs: `fb_sp8110` text console with a status page
   (`cloudkey.display`); white and blue LEDs with triggers (`cloudkey.leds`).
 - Hardware RNG: `qcom_hwrng` in `/dev/hwrng`.

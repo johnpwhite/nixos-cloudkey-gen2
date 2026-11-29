@@ -1,0 +1,47 @@
+From: nixos-cloudkey-gen2 <nixos-cloudkey-gen2@users.noreply.github.com>
+Subject: [PATCH] Bluetooth: btqcomsmd: check the controller answers after HCI_Reset
+
+On the Cloud Key Gen2 Plus (MSM8953, WCN3680, WCNSS firmware 1.5 1.2)
+hci0 setup fails with "command 0x1001 tx timeout" when the CPU runs at
+1228.8 MHz or faster, and works at 1036.8 MHz or slower (repeated WCNSS
+restarts and btqcomsmd rebinds at fixed CPU speeds). HCI_Reset succeeds;
+the next command, Read Local Version sent by the HCI core after setup
+returns, gets no answer. Once hci0 is up it works at full speed (LE scan).
+
+Sending Read Local Version from setup, directly after HCI_Reset, fixes
+it: in every test (4 boots, 6 rebinds and restarts at a fixed 1804.8 MHz)
+the controller answered the first try, and the HCI core's own commands
+then work. Why the firmware drops the HCI core's command is not known.
+The loop (up to 10 tries of 300 ms) is a guard, and the log line shows
+the try count.
+
+--- a/drivers/bluetooth/btqcomsmd.c
++++ b/drivers/bluetooth/btqcomsmd.c
+@@ -108,12 +108,27 @@
+ static int btqcomsmd_setup(struct hci_dev *hdev)
+ {
+ 	struct sk_buff *skb;
++	int i;
+ 
+ 	skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, HCI_INIT_TIMEOUT);
+ 	if (IS_ERR(skb))
+ 		return PTR_ERR(skb);
+ 	kfree_skb(skb);
+ 
++	/* With a CPU at 1228.8 MHz or faster, the HCI core's first command
++	 * after setup (Read Local Version) times out. Sending it here, directly
++	 * after the reset, gets an answer. Retry a few times as a guard.
++	 */
++	for (i = 1; i <= 10; i++) {
++		skb = __hci_cmd_sync(hdev, HCI_OP_READ_LOCAL_VERSION, 0, NULL,
++				     msecs_to_jiffies(300));
++		if (!IS_ERR(skb)) {
++			kfree_skb(skb);
++			break;
++		}
++	}
++	bt_dev_info(hdev, "controller answered after reset (try %d)", i);
++
+ 	/* Devices do not have persistent storage for BD address. Retrieve
+ 	 * it from the firmware node property.
+ 	 */

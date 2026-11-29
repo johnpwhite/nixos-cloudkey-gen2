@@ -24,7 +24,7 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 | LEDs | LP5562 on I2C 5, address 0x30: white (channel 3), blue (channel 2) | works: `/sys/class/leds/{white,blue}` (`cloudkey.leds` sets triggers) |
 | Reset button | GPIO 93 | works (input key) |
 | Watchdog | APSS watchdog at 0xb017000 | works: `/dev/watchdog0`; a stop of petting resets the unit in about 35 s and it boots normally (`cloudkey.watchdog` arms it from systemd) |
-| Bluetooth (and Wi-Fi) | WCNSS (Pronto) core + iris RF chip (wcn3680 family) | works: `hci0` (btqcomsmd), also `wlan0` (wcn36xx, not tested). Firmware is proprietary: `cloudkey.stockFirmware` copies it at boot from the unit's own stock rootfs partition (read-only) |
+| Bluetooth (and Wi-Fi) | WCNSS (Pronto) core + iris RF chip (wcn3680 family) | works: `hci0` (btqcomsmd) on every boot with patches 0013 (the RF cold boot takes 8-9.5 s; mainline waits only 5 s) and 0014 (without it, hci0 setup times out when the CPU runs at 1228.8 MHz or faster), also `wlan0` (wcn36xx, not tested). Firmware is proprietary: `cloudkey.stockFirmware` copies it at boot from the unit's own stock rootfs partition (read-only) |
 | Hardware RNG | Qualcomm PRNG at 0xe3000 | works: `qcom_hwrng` in `/dev/hwrng` (patch 0009, half entropy credit) |
 | Serial console | header J22, 3.3 V TTL, 115200 8N1, `ttyMSM0` on mainline | pin order unknown |
 | USB-C | power input. Needs a Quick Charge 2.0/3.0 charger (9 V, 2 A): the PMI8950 charger must ask the charger for 9 V. USB Power Delivery (PD) chargers and plain 5 V chargers give "bad USB-C power" on stock firmware. Mainline Linux has no PMI8950 charger driver yet, so NixOS cannot ask for 9 V | not supported under NixOS; use PoE |

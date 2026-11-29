@@ -1,0 +1,45 @@
+From: nixos-cloudkey-gen2 <nixos-cloudkey-gen2@users.noreply.github.com>
+Subject: [PATCH] soc: qcom: wcnss_ctrl: wait up to 30 s for cold boot completion
+
+After the NV download the WCNSS answers "cold booting" and runs RF
+calibration. The driver waits 5 s for WCNSS_CBC_COMPLETE_IND, then
+populates the child devices (Bluetooth, WLAN) anyway. On the Cloud Key
+Gen2 Plus (msm8953 + WCN3680) the 5 s always expire, and on most boots the
+first HCI command (0x1001) then times out and Bluetooth never comes up.
+Wait up to 30 s, and log the completion and its time (it was dev_dbg).
+
+---
+--- a/drivers/soc/qcom/wcnss_ctrl.c
++++ b/drivers/soc/qcom/wcnss_ctrl.c
+@@ -16,6 +16,8 @@
+ 
+ #define WCNSS_REQUEST_TIMEOUT	(5 * HZ)
+ #define WCNSS_CBC_TIMEOUT	(10 * HZ)
++/* Cold boot (RF calibration) can take longer than 5 s on msm8953 boards. */
++#define WCNSS_CBC_WAIT_TIMEOUT	(30 * HZ)
+ 
+ #define WCNSS_ACK_DONE_BOOTING	1
+ #define WCNSS_ACK_COLD_BOOTING	2
+@@ -155,7 +157,7 @@
+ 		complete(&wcnss->ack);
+ 		break;
+ 	case WCNSS_CBC_COMPLETE_IND:
+-		dev_dbg(wcnss->dev, "cold boot complete\n");
++		dev_info(wcnss->dev, "cold boot complete\n");
+ 		complete(&wcnss->cbc);
+ 		break;
+ 	default:
+@@ -304,9 +306,12 @@
+ 
+ 	/* Wait for pending cold boot completion if indicated by the nv downloader */
+ 	if (expect_cbc) {
+-		ret = wait_for_completion_timeout(&wcnss->cbc, WCNSS_REQUEST_TIMEOUT);
++		ret = wait_for_completion_timeout(&wcnss->cbc, WCNSS_CBC_WAIT_TIMEOUT);
+ 		if (!ret)
+ 			dev_err(wcnss->dev, "expected cold boot completion\n");
++		else
++			dev_info(wcnss->dev, "cold boot done after %u ms\n",
++				 jiffies_to_msecs(WCNSS_CBC_WAIT_TIMEOUT - ret));
+ 	}
+ 
+ 	of_platform_populate(wcnss->dev->of_node, NULL, NULL, wcnss->dev);
