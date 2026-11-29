@@ -1,0 +1,304 @@
+From: nixos-cloudkey-gen2 <nixos-cloudkey-gen2@users.noreply.github.com>
+Subject: [PATCH] drm/ssd130x: add real SSD1322 support
+
+The driver lists "solomon,ssd1322" in the ssd132x family, but the
+ssd132x code uses the SSD1327 command set. The SSD1322 is different:
+
+- command options are data (D/C# high in 4-wire SPI), not commands;
+- one column address selects 4 pixels, not 2;
+- display data must follow a "write RAM" command (0x5c);
+- the contrast command is 0xc1 (not 0x81), the multiplex ratio 0xca
+  (not 0xa8), the remap command 0xa0 takes two options, and the
+  controller starts with its command interface locked (0xfd 0x12).
+
+So an SSD1322 panel shows nothing or garbage with the current code.
+
+Add an SSD1322 path to the ssd132x family: its own init sequence, a
+window helper (column range with "solomon,col-offset" in pixels, row
+range, write RAM), its own rectangle update (two pixels per byte, the
+left one in the high nibble, with nibble remap on), the window before
+the clear, 4-pixel alignment of damage rectangles, and contrast through
+the backlight device (0xc1). The remap options come from the existing
+properties: column remap from "solomon,segment-no-remap" (on by
+default), COM remap from "solomon,com-invdir", odd/even COM split from
+"solomon,com-lrremap".
+
+The init values are those of the Visionox SP8110 (160x60) on the
+Ubiquiti UniFi Cloud Key Gen2 Plus, taken from its working fbtft driver.
+---
+--- a/drivers/gpu/drm/solomon/ssd130x.c
++++ b/drivers/gpu/drm/solomon/ssd130x.c
+@@ -119,6 +119,42 @@
+ #define SSD130X_SET_VCOMH_VOLTAGE		0xbe
+ #define SSD132X_SET_FUNCTION_SELECT_B		0xd5
+ 
++/*
++ * ssd1322 commands. The SSD1322 is in the ssd132x family (4-bit grey,
++ * two pixels per byte) but its command set is different: command options
++ * are sent as data (D/C# high), a column address selects 4 pixels, and
++ * display data must follow a "write RAM" command.
++ */
++#define SSD1322_SET_COL_RANGE			0x15
++#define SSD1322_WRITE_RAM			0x5c
++#define SSD1322_SET_ROW_RANGE			0x75
++#define SSD1322_SET_REMAP			0xa0
++#define SSD1322_SET_DISPLAY_START		0xa1
++#define SSD1322_SET_DISPLAY_OFFSET		0xa2
++#define SSD1322_SET_DISPLAY_NORMAL		0xa6
++#define SSD1322_SET_FUNCTION_SELECT		0xab
++#define SSD1322_SET_PHASE_LENGTH		0xb1
++#define SSD1322_SET_CLOCK			0xb3
++#define SSD1322_SET_DISPLAY_ENHANCE_A		0xb4
++#define SSD1322_SET_GPIO			0xb5
++#define SSD1322_SET_SECOND_PRECHARGE		0xb6
++#define SSD1322_SELECT_DEFAULT_TABLE		0xb9
++#define SSD1322_SET_PRECHARGE_VOLTAGE		0xbb
++#define SSD1322_SET_VCOMH			0xbe
++#define SSD1322_SET_CONTRAST			0xc1
++#define SSD1322_SET_MASTER_CONTRAST		0xc7
++#define SSD1322_SET_MUX_RATIO			0xca
++#define SSD1322_SET_DISPLAY_ENHANCE_B		0xd1
++#define SSD1322_SET_COMMAND_LOCK		0xfd
++
++#define SSD1322_REMAP_COL			BIT(1)
++#define SSD1322_REMAP_NIBBLE			BIT(2)
++#define SSD1322_REMAP_COM			BIT(4)
++#define SSD1322_REMAP_COM_SPLIT			BIT(5)
++
++/* Pixels selected by one SSD1322 column address */
++#define SSD1322_SEGMENT_WIDTH 4
++
+ /* ssd133x commands */
+ #define SSD133X_SET_COL_RANGE			0x15
+ #define SSD133X_SET_ROW_RANGE			0x75
+@@ -237,6 +273,11 @@
+ 	return container_of(drm, struct ssd130x_device, drm);
+ }
+ 
++static inline bool ssd130x_is_ssd1322(struct ssd130x_device *ssd130x)
++{
++	return ssd130x->device_info == &ssd130x_variants[SSD1322_ID];
++}
++
+ /*
+  * Helper to write data (SSD13XX_DATA) to the device.
+  */
+@@ -275,6 +316,35 @@
+ 	return ret;
+ }
+ 
++/*
++ * Helper to write an SSD1322 command. The first variadic argument is the
++ * command (SSD13XX_COMMAND), the following are its options. The SSD1322
++ * reads command options as data (D/C# high in 4-wire SPI), so they are
++ * written as SSD13XX_DATA.
++ */
++static int ssd1322_write_cmd(struct ssd130x_device *ssd130x, int count,
++			     /* u8 cmd, u8 option, ... */...)
++{
++	unsigned int reg = SSD13XX_COMMAND;
++	va_list ap;
++	u8 value;
++	int ret;
++
++	va_start(ap, count);
++
++	do {
++		value = va_arg(ap, int);
++		ret = regmap_write(ssd130x->regmap, reg, value);
++		if (ret)
++			break;
++		reg = SSD13XX_DATA;
++	} while (--count);
++
++	va_end(ap);
++
++	return ret;
++}
++
+ /* Set address range for horizontal/vertical addressing modes */
+ static int ssd130x_set_col_range(struct ssd130x_device *ssd130x,
+ 				 u8 col_start, u8 cols)
+@@ -525,6 +595,117 @@
+ 				 SSD130X_SET_ADDRESS_MODE_HORIZONTAL);
+ }
+ 
++/* Write one SSD1322 command (buf[0]) with its options (buf[1..count-1]) */
++static int ssd1322_write_buf(struct ssd130x_device *ssd130x, const u8 *buf, int count)
++{
++	int ret;
++
++	ret = regmap_write(ssd130x->regmap, SSD13XX_COMMAND, buf[0]);
++	if (ret || count == 1)
++		return ret;
++
++	return regmap_bulk_write(ssd130x->regmap, SSD13XX_DATA, buf + 1, count - 1);
++}
++
++static int ssd1322_set_window(struct ssd130x_device *ssd130x, unsigned int x,
++			      unsigned int y, unsigned int width, unsigned int height)
++{
++	unsigned int col = (ssd130x->col_offset + x) / SSD1322_SEGMENT_WIDTH;
++	unsigned int cols = DIV_ROUND_UP(width, SSD1322_SEGMENT_WIDTH);
++	int ret;
++
++	ret = ssd1322_write_cmd(ssd130x, 3, SSD1322_SET_COL_RANGE, col, col + cols - 1);
++	if (ret < 0)
++		return ret;
++
++	ret = ssd1322_write_cmd(ssd130x, 3, SSD1322_SET_ROW_RANGE, y, y + height - 1);
++	if (ret < 0)
++		return ret;
++
++	return ssd1322_write_cmd(ssd130x, 1, SSD1322_WRITE_RAM);
++}
++
++static int ssd1322_init(struct ssd130x_device *ssd130x)
++{
++	u8 remap = SSD1322_REMAP_NIBBLE;
++	unsigned int i;
++	int ret;
++
++	/* A column address selects 4 pixels */
++	if (ssd130x->col_offset % SSD1322_SEGMENT_WIDTH ||
++	    ssd130x->width % SSD1322_SEGMENT_WIDTH ||
++	    ssd130x->col_offset + ssd130x->width > 480 || ssd130x->height > 128) {
++		drm_err(&ssd130x->drm, "Invalid ssd1322 geometry: col-offset %u, %ux%u\n",
++			ssd130x->col_offset, ssd130x->width, ssd130x->height);
++		return -EINVAL;
++	}
++
++	if (ssd130x->seg_remap)
++		remap |= SSD1322_REMAP_COL;
++	if (ssd130x->com_invdir)
++		remap |= SSD1322_REMAP_COM;
++	if (ssd130x->com_lrremap)
++		remap |= SSD1322_REMAP_COM_SPLIT;
++
++	{
++		/* Each entry: number of bytes, command, options */
++		const u8 seq[] = {
++			2, SSD1322_SET_COMMAND_LOCK, 0x12,	/* unlock */
++			1, SSD13XX_DISPLAY_OFF,
++			3, SSD1322_SET_REMAP, remap, 0x01,
++			2, SSD1322_SET_DISPLAY_START, 0x00,
++			2, SSD1322_SET_DISPLAY_OFFSET, 0x00,
++			2, SSD1322_SET_FUNCTION_SELECT, 0x01,	/* internal VDD */
++			2, SSD1322_SET_PHASE_LENGTH, 0xf1,
++			2, SSD1322_SET_CLOCK, 0x50,
++			3, SSD1322_SET_DISPLAY_ENHANCE_A, 0xa0, 0xb5,
++			2, SSD1322_SET_GPIO, 0x00,
++			2, SSD1322_SET_SECOND_PRECHARGE, 0x08,
++			1, SSD1322_SELECT_DEFAULT_TABLE,
++			2, SSD1322_SET_PRECHARGE_VOLTAGE, 0x1f,
++			2, SSD1322_SET_VCOMH, 0x01,
++			2, SSD1322_SET_CONTRAST, ssd130x->contrast,
++			2, SSD1322_SET_MASTER_CONTRAST, 0x0a,
++			2, SSD1322_SET_MUX_RATIO, ssd130x->height - 1,
++			3, SSD1322_SET_DISPLAY_ENHANCE_B, 0xa2, 0x20,
++			1, SSD1322_SET_DISPLAY_NORMAL,
++		};
++
++		for (i = 0; i < ARRAY_SIZE(seq); i += seq[i] + 1) {
++			ret = ssd1322_write_buf(ssd130x, &seq[i + 1], seq[i]);
++			if (ret < 0)
++				return ret;
++		}
++	}
++
++	return 0;
++}
++
++/*
++ * Write a rectangle of 8-bit grey pixels (buf) to the SSD1322. x and width
++ * are multiples of SSD1322_SEGMENT_WIDTH. Each byte holds two pixels, the
++ * left one in the high nibble.
++ */
++static int ssd1322_update_rect(struct ssd130x_device *ssd130x,
++			       struct drm_rect *rect, u8 *buf, u8 *data_array)
++{
++	unsigned int width = drm_rect_width(rect);
++	unsigned int height = drm_rect_height(rect);
++	unsigned int i, j, n = 0;
++	int ret;
++
++	ret = ssd1322_set_window(ssd130x, rect->x1, rect->y1, width, height);
++	if (ret < 0)
++		return ret;
++
++	for (i = 0; i < height; i++)
++		for (j = 0; j < width; j += 2)
++			data_array[n++] = (buf[i * width + j] & 0xf0) |
++					  (buf[i * width + j + 1] >> 4);
++
++	return ssd130x_write_data(ssd130x, data_array, n);
++}
++
+ static int ssd132x_init(struct ssd130x_device *ssd130x)
+ {
+ 	int ret;
+@@ -978,6 +1159,11 @@
+ 
+ 	memset(data_array, 0, columns * height);
+ 
++	/* The SSD1322 takes display data only after a window and write RAM */
++	if (ssd130x_is_ssd1322(ssd130x) &&
++	    ssd1322_set_window(ssd130x, 0, 0, ssd130x->width, height) < 0)
++		return;
++
+ 	/* Write out update in one go since horizontal addressing mode is used */
+ 	ssd130x_write_data(ssd130x, data_array, columns * height);
+ }
+@@ -1036,13 +1222,15 @@
+ 				struct drm_format_conv_state *fmtcnv_state)
+ {
+ 	struct ssd130x_device *ssd130x = drm_to_ssd130x(fb->dev);
++	unsigned int segment_width = ssd130x_is_ssd1322(ssd130x) ?
++				     SSD1322_SEGMENT_WIDTH : SSD132X_SEGMENT_WIDTH;
+ 	unsigned int dst_pitch;
+ 	struct iosys_map dst;
+ 	int ret = 0;
+ 
+ 	/* Align x to display segment boundaries */
+-	rect->x1 = round_down(rect->x1, SSD132X_SEGMENT_WIDTH);
+-	rect->x2 = min_t(unsigned int, round_up(rect->x2, SSD132X_SEGMENT_WIDTH),
++	rect->x1 = round_down(rect->x1, segment_width);
++	rect->x2 = min_t(unsigned int, round_up(rect->x2, segment_width),
+ 			 ssd130x->width);
+ 
+ 	dst_pitch = drm_rect_width(rect);
+@@ -1056,7 +1244,10 @@
+ 
+ 	drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
+ 
+-	ssd132x_update_rect(ssd130x, rect, buf, data_array);
++	if (ssd130x_is_ssd1322(ssd130x))
++		ssd1322_update_rect(ssd130x, rect, buf, data_array);
++	else
++		ssd132x_update_rect(ssd130x, rect, buf, data_array);
+ 
+ 	return ret;
+ }
+@@ -1665,7 +1856,10 @@
+ 	if (ret)
+ 		return;
+ 
+-	ret = ssd132x_init(ssd130x);
++	if (ssd130x_is_ssd1322(ssd130x))
++		ret = ssd1322_init(ssd130x);
++	else
++		ret = ssd132x_init(ssd130x);
+ 	if (ret)
+ 		goto power_off;
+ 
+@@ -1798,6 +1992,10 @@
+ 
+ 	ssd130x->contrast = brightness;
+ 
++	if (ssd130x_is_ssd1322(ssd130x))
++		return ssd1322_write_cmd(ssd130x, 2, SSD1322_SET_CONTRAST,
++					 ssd130x->contrast);
++
+ 	ret = ssd130x_write_cmd(ssd130x, 1, SSD13XX_CONTRAST);
+ 	if (ret < 0)
+ 		return ret;
