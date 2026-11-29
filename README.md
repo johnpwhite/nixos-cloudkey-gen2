@@ -17,15 +17,20 @@ Tested on real hardware (details and evidence in [docs/hardware.md](docs/hardwar
 
 | Area | Status |
 |---|---|
-| Linux 6.18 LTS (and 6.19), 8 CPUs, 2.8 GB RAM | works |
+| Linux 6.18 LTS (and 6.19), 8 CPUs, 2.9 GB RAM | works |
 | eMMC (HS400), all 47 partitions | works |
-| Gigabit Ethernet (ASIX AX88179) | works, at USB 2 speed for now |
-| SATA bridge (ASMedia ASM1153E) + 2.5" bay | works on PoE power (1 TB disk tested); no disk on USB-C power |
+| Gigabit Ethernet (ASIX AX88179) | works, at USB 3 speed (5000M link) |
+| SATA bridge (ASMedia ASM1153E) + 2.5" bay | works at USB 3 speed on PoE power (1 TB disk tested, 68 MB/s read); no disk on USB-C power |
 | Thermal sensors (9 zones) | works |
 | NixOS 26.05 from eMMC, updates, firewall | works |
 | Boot-level rollback after a bad update | works (forced test passed) |
 | Return to Ubiquiti recovery without a button | works |
-| CPU frequency scaling, USB 3 SuperSpeed, watchdog, front display, LEDs | not yet ([roadmap](docs/roadmap.md)) |
+| CPU frequency scaling (652.8-1804.8 MHz, schedutil) | works |
+| Watchdog (armed by systemd) | works |
+| Bluetooth | works on every boot |
+| Front OLED display (status page) and LEDs | works |
+| Hardware random number generator | works |
+| Wi-Fi, reset button actions, USB-C power, SSD in the bay, boot menu | not yet ([roadmap](docs/roadmap.md)) |
 
 ## How it boots
 

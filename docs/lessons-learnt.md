@@ -15,11 +15,15 @@ Project-specific gotchas. Each one cost real time once.
 - **The stock aboot boots whatever valid Android image is in p42**, without a
   button. Copying p43 (recovery) into p42 is the hands-free way back to
   recovery mode.
-- **mainline puts NIC and SATA on USB 2** today (SuperSpeed hub does not
-  enumerate, issue #4). Throughput is USB 2 bound.
-- **No cpufreq upstream:** the CPU stays at the bootloader clock; SSH + gzip
-  streams run at about 1 MB/s. Stream big images through RAM (`/tmp`) first
-  when possible: eMMC writes 45 MB/s from RAM.
+- **Upstream mainline puts NIC and SATA on USB 2.** The SuperSpeed hub does
+  not enumerate without patch 0008 and the DTS change in
+  [hardware.md](hardware.md). With both, the link runs at 5000M.
+- **No cpufreq upstream:** without patches 0002-0007, 0011 and 0012 the CPU
+  stays at the bootloader clock, and SSH + gzip streams run at about 1 MB/s.
+  Stream big images through RAM (`/tmp`) first when possible: eMMC writes
+  45 MB/s from RAM.
+- **The CPU resets at a voltage below 850 mV and at 2016 MHz** (unit 1). Keep
+  the 855 mV floor and the 1804.8 MHz cap.
 - **An SSH session that runs `reboot` hangs forever** unless it has
   `ServerAliveInterval`. Detach the reboot: `(sleep 2; reboot -f) &`.
 

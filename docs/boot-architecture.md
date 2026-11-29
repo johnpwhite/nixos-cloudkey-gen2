@@ -8,8 +8,8 @@
 - Holding the reset button at power-on boots Ubiquiti's recovery image (p43):
   telnet, a RAM root, and a firmware upload page. This is the manufacturer's
   own recovery path; we never write p43, p40, p41 or any earlier stage.
-- The SATA bridge runs at USB 2
-  speed on mainline today. The eMMC is fast (HS400) and fully backed up.
+- The SATA bridge runs at USB 3 speed (5000M) on mainline. The eMMC is fast
+  (HS400) and fully backed up.
 - lk2nd (second-stage bootloader with extlinux menus) has no Cloud Key board
   support and cannot boot from USB storage; it would add a component that
   has not run on this hardware.
@@ -40,7 +40,7 @@
 - The NixOS generation list exists, but only the newest generation is in p42;
   rolling back to an older generation = `nixos-rebuild switch --rollback`
   from a running system, or the automatic previous-image restore. No boot
-  menu (no display path, no serial console yet).
+  menu yet (roadmap item 8) and no serial console yet.
 - A kernel that hangs before userspace still needs a person at the device.
   A serial console (header J22, 3.3 V) would remove that; see roadmap.
 - NixOS 26.05 marks the scripted stage 1 as deprecated (removal in 26.11).

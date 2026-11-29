@@ -45,10 +45,10 @@ Not upstream (verified in the 6.12, 6.18 and master device trees):
 
 | Gap | Where it exists | Effect on the Cloud Key |
 |---|---|---|
-| CPU frequency scaling (APCS clock, CPR4, OPP table) | [msm8953-mainline/linux](https://github.com/msm8953-mainline/linux) fork (tag `v7.1.3-r0`) | CPUs stay at the bootloader clock |
-| Watchdog DT node | — (hardware exists) | no watchdog |
+| CPU frequency scaling (APCS clock, CPR4, OPP table) | [msm8953-mainline/linux](https://github.com/msm8953-mainline/linux) fork (tag `v7.1.3-r0`) | this project ports it (patches 0002-0007, 0011, 0012); without it the CPUs stay at the bootloader clock |
+| Watchdog DT node | — (hardware exists) | `/dev/watchdog0` works on this device; see [hardware.md](hardware.md) |
 | PMI8950 charger and fuel gauge | fork | battery not monitored |
-| USB 3 SuperSpeed PHY node for MSM8953 | vendor DTS (QMP PHY at 0x78000); this project's DTS adds it | root hub registers; the TI hub's SuperSpeed side does not enumerate yet |
+| USB 3 SuperSpeed PHY node for MSM8953 | vendor DTS (QMP PHY at 0x78000); this project's DTS adds it | this project adds it (patch 0008 and DTS); the TI hub's SuperSpeed side enumerates and runs at 5000M |
 | Board file for any APQ8053 Cloud Key | this project | — |
 
 Upstream boards on the same SoC (useful references): Xiaomi daisy, mido,

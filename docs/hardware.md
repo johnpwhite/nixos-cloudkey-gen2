@@ -70,7 +70,10 @@ the PCS block at 0x800 and the init values from the vendor device tree).
   - 0008: the MSM8953 USB3 QMP PHY;
   - 0009: the PRNG as a hardware RNG;
   - 0010: the front OLED (fbtft `fb_sp8110`, written from the stock driver's
-    behaviour).
+    behaviour);
+  - 0012: a CPU voltage floor for the CPR4 power domain (`min_uv`);
+  - 0013, 0014: Bluetooth on every boot (wait up to 30 s for the WCNSS cold
+    boot; check that the controller answers after HCI_Reset).
 - The board DTB is built apart from the kernel (`kernel.nix` `dtbs`), so a
   device-tree change does not rebuild the kernel.
 - Mainline's PMIC driver has no `qcom,pm8953` entry; the DTS adds the
@@ -92,7 +95,8 @@ the PCS block at 0x800 and the init values from the vendor device tree).
 | Linux 6.18.60 LTS | boots, same device set as 6.19 |
 | Update path (copy missing paths, switch, hook) | works; 127 MB delta in 104 s |
 | Forced rollback (health check forced to fail) | previous image restored and rebooted in about 4 min, no human action |
-| Full load, 8 cores, 630 s | hottest zone 39.0 C (start 35.8 C) |
-| Boot time | about 4 min 15 s (CPU at the bootloader clock) |
+| Full load, 8 cores, 630 s (at the bootloader clock) | hottest zone 39.0 C (start 35.8 C) |
+| Full load, 8 cores, 30 min at 1804.8 MHz | no reset, 76-77 C plateau (trip 80 C) |
+| Boot time | 1 min 10 s from kernel start to multi-user (systemd-analyze, with CPU scaling); about 4 min 15 s at the bootloader clock |
 
 Boot logs: see the issue tracker (a sanitised log per tested unit is welcome).
