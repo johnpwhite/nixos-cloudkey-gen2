@@ -215,14 +215,15 @@ in
     })
 
     (lib.mkIf cfg.display.enable {
-      boot.kernelParams = [ "fbcon=map:" "logo.nologo" "vt.global_cursor_default=0" ];
-      # The graphical renderer owns /dev/fb0. An empty fbcon map prevents
-      # kernel console text from drawing over the pages.
+      boot.kernelParams = [ "fbcon=font:VGA8x8" "logo.nologo" "vt.global_cursor_default=0" ];
+      # The renderer owns /dev/fb0: it puts tty1 in graphics mode (KDSETMODE),
+      # so the console draws no text over the pages. The small font keeps
+      # boot messages readable before the service starts.
       systemd.services."getty@tty1".enable = false;
       systemd.services."autovt@tty1".enable = false;
       systemd.tmpfiles.rules = [
         "d /run/cloudkey-display 0755 root root -"
-        "d /run/cloudkey-display/pages 1777 root root -"
+        "d /run/cloudkey-display/pages 0755 root root -"
       ];
       systemd.services.cloudkey-display = {
         description = "Graphic status pages on the front OLED";
@@ -239,8 +240,10 @@ in
           Type = "simple";
           ExecStart = "${displayProgram}/bin/cloudkey-display";
           Restart = "always";
-          RestartSec = 1;
+          # Wait longer than 1 s after a crash, and never give up.
+          RestartSec = 10;
         };
+        unitConfig.StartLimitIntervalSec = 0;
       };
       assertions = [
         {

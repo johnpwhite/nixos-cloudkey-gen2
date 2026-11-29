@@ -212,3 +212,32 @@ def test_png_directory_mode_renders_files_without_a_framebuffer(tmp_path, monkey
     assert main(["--png", str(single_frame), "--page-dir", str(page_dir)]) == 0
     with Image.open(single_frame) as image:
         assert image.size == (160, 60)
+
+
+def test_grid_value_text_does_not_run_into_the_bar():
+    """Regression: in the 4-item grid a long value overlapped its bar."""
+    import cloudkey_display
+
+    page = {
+        "version": 1,
+        "title": "Resources",
+        "ttl": 60,
+        "items": [
+            {"label": "Memory", "value": 72, "unit": "%", "bar": 0},
+            {"label": "Queue", "value": 8},
+            {"label": "Temperature", "value": 41, "unit": "C"},
+            {"label": "Services", "value": "4 / 4"},
+        ],
+    }
+    image = render_page(page)
+    cell_height = (cloudkey_display.HEIGHT - 13) // 2
+    x0, x1 = 4, 4 + cloudkey_display.WIDTH // 2 - 8
+    gap_row = 12 + cell_height - 4  # the row just above the bar's top line
+    lit = [x for x in range(x0, x1 + 1) if image.getpixel((x, gap_row)) > 0]
+    assert lit == [], f"value text touches the bar at x={lit[:5]}"
+
+
+def test_claim_console_without_a_tty_does_not_fail(tmp_path):
+    import cloudkey_display
+
+    assert cloudkey_display.claim_console(str(tmp_path / "no-such-tty")) is None

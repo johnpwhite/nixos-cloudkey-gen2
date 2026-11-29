@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as dt
+import fcntl
 import json
 import math
 import mmap
@@ -491,8 +492,11 @@ def render_page(page: Page | dict[str, Any], font_path: str | None = None) -> Im
         label_font = _font(8, font_path)
         draw.text((x, y), _fit_text(draw, _safe_display_text(item["label"]), label_font, 55), fill=200, font=label_font)
         value = _value_text(item)
-        value_font = _font(12, font_path)
-        for size in range(12, 8, -1):
+        # A bar takes the bottom 3 pixels of the cell: use a smaller value
+        # font so the text does not run into it.
+        largest = 10 if "bar" in item else 12
+        value_font = _font(largest, font_path)
+        for size in range(largest, 7, -1):
             value_font = _font(size, font_path)
             if _text_width(draw, value, value_font) <= cell_width - 15:
                 break
@@ -623,6 +627,28 @@ def write_framebuffer(image: Image.Image, device: pathlib.Path = pathlib.Path("/
             framebuffer[: len(data)] = data
     finally:
         os.close(descriptor)
+
+
+KDSETMODE = 0x4B3A
+KD_GRAPHICS = 0x01
+
+
+def claim_console(tty: str = "/dev/tty1") -> int | None:
+    """Put the virtual terminal on the display in graphics mode.
+
+    In graphics mode the framebuffer console does not draw text or a cursor
+    over the pages. The descriptor stays open while the program runs.
+    """
+    try:
+        descriptor = os.open(tty, os.O_RDWR | os.O_NOCTTY)
+    except OSError as exc:
+        print(f"cloudkey-display: cannot open {tty}: {exc}", file=sys.stderr)
+        return None
+    try:
+        fcntl.ioctl(descriptor, KDSETMODE, KD_GRAPHICS)
+    except OSError as exc:
+        print(f"cloudkey-display: cannot set {tty} to graphics mode: {exc}", file=sys.stderr)
+    return descriptor
 
 
 class PageRotation:
@@ -756,8 +782,11 @@ def main(argv: list[str] | None = None) -> int:
                 )
             return 0
 
+        console = claim_console()
         poller = PluginPoller(plugins)
         rotation = PageRotation()
+        last_frame: bytes | None = None
+        waiting_for_framebuffer = False
         try:
             if args.once:
                 cycle_pages = pages
@@ -782,10 +811,28 @@ def main(argv: list[str] | None = None) -> int:
                     _bounded_number(night.get("level", 0.25), 0.25),
                     bool(night.get("blank", False)),
                 )
-                write_framebuffer(move_for_burn_in(apply_brightness(image, factor), now))
+                frame = move_for_burn_in(apply_brightness(image, factor), now)
+                # Write only a changed frame: each write packs every pixel and
+                # sends the whole screen over SPI.
+                key = frame.tobytes()
+                if key != last_frame:
+                    try:
+                        write_framebuffer(frame)
+                        last_frame = key
+                        waiting_for_framebuffer = False
+                    except OSError as exc:
+                        # The display driver can load after this service
+                        # starts. Wait for it instead of exiting.
+                        if not waiting_for_framebuffer:
+                            print(f"cloudkey-display: waiting for the framebuffer: {exc}", file=sys.stderr)
+                            waiting_for_framebuffer = True
+                        last_frame = None
+                        time.sleep(4)
                 time.sleep(1)
         finally:
             poller.close()
+            if console is not None:
+                os.close(console)
     except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
         print(f"cloudkey-display: {exc}", file=sys.stderr)
         return 1

@@ -81,8 +81,11 @@ a compact grid. The renderer draws icons and bars with Pillow primitives. It
 moves the complete image by up to two pixels in a slow cycle to reduce static
 pixel use. It applies the day or night brightness before it writes a frame.
 
-The kernel parameter `fbcon=map:` leaves no virtual terminal mapped to the
-framebuffer. This prevents kernel console text from drawing over the pages.
+The renderer puts tty 1 in graphics mode (the `KDSETMODE` ioctl), so the
+framebuffer console draws no text or cursor over the pages. Before the
+service starts, boot messages show in a small font. The renderer writes a
+frame only when it changed, and it waits for `/dev/fb0` when the display
+driver loads late. Only root can write page files.
 The service keeps the tty 1 login prompt disabled.
 
 ## Previews
