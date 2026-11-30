@@ -237,6 +237,32 @@ def test_grid_value_text_does_not_run_into_the_bar():
     assert lit == [], f"value text touches the bar at x={lit[:5]}"
 
 
+def test_grid_title_does_not_run_into_the_first_icon():
+    """Regression (issue #5): in the 4-item grid a long title ran into the
+    top-left item's icon."""
+    import cloudkey_display
+
+    items = [
+        {"label": "Solar", "value": "7.4", "unit": "kW", "icon": "sun"},
+        {"label": "House", "value": "1.2", "unit": "kW", "icon": "house"},
+        {"label": "Export", "value": "1.2", "unit": "kW", "icon": "pylon"},
+        {"label": "Battery", "value": 77, "unit": "%", "icon": "battery", "bar": 77},
+    ]
+    with_title = render_page({"version": 1, "title": "House power and more", "ttl": 60, "items": items})
+    without_title = render_page({"version": 1, "title": "x", "ttl": 60, "items": items})
+    # The title must end before the column of the first icon (x 62..78):
+    # no pixel that the title adds in that column, in the title rows or below.
+    icon_x0 = 4 + 60 - 2
+    extra = [
+        (x, y)
+        for x in range(icon_x0, 4 + 74 + 1)
+        for y in range(0, 26)
+        if with_title.getpixel((x, y)) > 0 and without_title.getpixel((x, y)) == 0
+    ]
+    assert extra == [], f"title runs into the icon column at {extra[:5]}"
+    assert cloudkey_display.WIDTH == 160
+
+
 def test_claim_console_without_a_tty_does_not_fail(tmp_path):
     import cloudkey_display
 

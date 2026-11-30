@@ -441,9 +441,17 @@ def render_page(page: Page | dict[str, Any], font_path: str | None = None) -> Im
     image = Image.new("L", (WIDTH, HEIGHT), 0)
     draw = ImageDraw.Draw(image)
     title_font = _font(10, font_path)
-    title = _fit_text(draw, _safe_display_text(data["title"]), title_font, WIDTH - 8)
-    draw.text((4, 1), title, fill=255, font=title_font)
     items = data["items"]
+    # In the grid (3-4 items) the top-row icons start just below the title:
+    # end the title before the first of them (issue #5).
+    title_width = WIDTH - 8
+    if len(items) >= 3:
+        for column, item in enumerate(items[:2]):
+            if item.get("icon"):
+                title_width = column * (WIDTH // 2) + 4 + 60 - 4 - 4
+                break
+    title = _fit_text(draw, _safe_display_text(data["title"]), title_font, title_width)
+    draw.text((4, 1), title, fill=255, font=title_font)
 
     if len(items) == 1:
         item = items[0]
