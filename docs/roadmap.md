@@ -68,10 +68,20 @@ wcn36xx); it is not tested.
 **Why:** choose an older NixOS generation at boot.
 **How:** an lk2nd board entry for the Cloud Key, then extlinux generations.
 
-## 9. Upstreaming
+## 9. Front display: DRM driver and graphic status pages (in test)
+
+**Why:** the fbtft `fb_sp8110` driver is a staging-style driver that cannot
+go upstream, and the text-only status page is hard to read at a distance.
+**How:** SSD1322 support in the mainline DRM `ssd130x` driver (issue #4) and
+graphic status pages with icons and bars from JSON page plug-ins (issue #5).
+**Done when:** the hardware test shows `fb0` from `ssd130x` at 160x60, the
+pages rotate, and the display dims at night.
+
+## 10. Upstreaming
 
 Send the board DTS, the clock fix, the msm8953 USB3 QMP PHY entry, the
-qcom-spmi-pmic `qcom,pm8953` entry and the SP8110 driver to the kernel (or the
+qcom-spmi-pmic `qcom,pm8953` entry and the SSD1322 support for the DRM
+`ssd130x` driver to the kernel (or the
 msm8953-mainline project first); send the hardware module to nixos-hardware.
 
 ## Done

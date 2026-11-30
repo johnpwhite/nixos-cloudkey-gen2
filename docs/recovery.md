@@ -30,6 +30,11 @@ dd if=/dev/disk/by-partlabel/recovery of=/dev/disk/by-partlabel/boot bs=1M conv=
 The automatic versions of this are in the test image's dead-man switch, the
 NixOS stage-1 failure hook, and `cloudkey-boot-confirm.service`.
 
+> **Before sections 3 to 5: remove any disk from the 2.5" bay** if it holds
+> data you want to keep. Stock UniFi OS repartitions the bay disk when it
+> boots; this destroyed a ZFS pool on unit 1 in November 2026. Restoring
+> `appdata` (p47) also erases the NixOS root file system and everything on it.
+
 ## 3. Restore the stock UniFi OS boot image
 
 From recovery mode (telnet), **WRITE (p42)**: stream the saved image
@@ -57,5 +62,6 @@ in the backup set if they were ever lost.
 
 - A kernel that hangs before userspace: only section 1 helps (needs hands).
 - RPMB and the eFuses: never accessed, nothing to restore.
-- No restore from the backup has been tested yet (`restore_tested: false` in
-  the manifest), except the p42 swap in section 2.
+- Restore tested on unit 1 (November 2026): stock p42 and p47 written from
+  the backup set in recovery mode, sha256 checked on the device, stock UniFi
+  OS booted (on PoE power).

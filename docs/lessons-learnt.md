@@ -30,7 +30,7 @@ Project-specific gotchas. Each one cost real time once.
 ## NixOS
 
 - **`switch` restarts changed units**, so a boot-confirmation service ran
-  during the switch and confirmed an unbooted image (issue #2). Such a unit
+  during the switch and confirmed an unbooted image. Such a unit
   needs `restartIfChanged = false` AND must compare the pending system with
   `/run/booted-system`.
 - **iptables-nft needs `xt_*` match modules** the kernel does not have; use

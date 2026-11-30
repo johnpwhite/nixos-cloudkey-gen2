@@ -29,7 +29,9 @@
      image into p42 and reboots → recovery mode (telnet);
    - a new image boots but is unhealthy (no sshd or no gateway within 20 min)
      → `cloudkey-boot-confirm.service` writes `/boot/cloudkey/previous.img`
-     back to p42 and reboots;
+     back to p42 and reboots. `previous.img` is the last image that was
+     confirmed after a reboot, not the last one switched to: after several
+     `switch` deploys without a reboot it can be much older (issue #2);
    - kernel hangs before userspace → hold reset at power-on
      (Ubiquiti recovery), then [recovery.md](recovery.md).
 5. **Return to stock:** restore p42 and p47 from the verified backup set
