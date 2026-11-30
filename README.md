@@ -45,7 +45,7 @@ See [docs/boot-architecture.md](docs/boot-architecture.md).
 ```nix
 # flake.nix of your own system
 {
-  inputs.cloudkey.url = "github:<owner>/nixos-cloudkey-gen2";
+  inputs.cloudkey.url = "github:johnpwhite/nixos-cloudkey-gen2";
   outputs = { cloudkey, ... }: {
     nixosConfigurations.my-cloudkey = cloudkey.inputs.nixpkgs.lib.nixosSystem {
       modules = [ cloudkey.nixosModules.default ./configuration.nix ];
