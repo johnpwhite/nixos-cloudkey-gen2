@@ -12,3 +12,7 @@ probe.txt
 /result-*
 .direnv/
 .claude/scheduled_tasks.lock
+# Python test and cache output
+__pycache__/
+*.py[cod]
+.pytest_cache/

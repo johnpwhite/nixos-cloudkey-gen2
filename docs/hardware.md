@@ -20,7 +20,7 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 | microSD | slot, card detect GPIO 133 | enabled in DT, not tested |
 | PMIC | PM8953 + PMI8950 (RPM regulators, power key, RTC, ADC) | works (regulators, RTC, thermal alarm) |
 | Thermal | tsens, 9 zones; trips 80 C (passive), 100 C (critical) | works |
-| Display | Visionox SP8110 OLED, 160×60, 4-bit grey, SSD1322-class controller, on SPI3 (reset GPIO 35, D/C GPIO 87) | works: `/dev/fb0` (patch 0010, `fb_sp8110`), 20×7 text console with a status page (`cloudkey.display`) |
+| Display | Visionox SP8110 OLED, 160×60, 4-bit grey, SSD1322-class controller, on SPI3 (reset GPIO 35, D/C GPIO 87) | works: `/dev/fb0` (patch 0010, `fb_sp8110`), graphic status pages (`cloudkey.display`; see [display.md](display.md)) |
 | LEDs | LP5562 on I2C 5, address 0x30: white (channel 3), blue (channel 2) | works: `/sys/class/leds/{white,blue}` (`cloudkey.leds` sets triggers) |
 | Reset button | GPIO 93 | works (input key) |
 | Watchdog | APSS watchdog at 0xb017000 | works: `/dev/watchdog0`; a stop of petting resets the unit in about 35 s and it boots normally (`cloudkey.watchdog` arms it from systemd) |

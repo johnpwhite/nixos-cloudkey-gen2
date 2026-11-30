@@ -1,5 +1,5 @@
 # On-board peripherals beyond the boot path: the WCNSS (Bluetooth) firmware
-# from the stock partition, Bluetooth, the front OLED as a text status display,
+# from the stock partition, Bluetooth, the front OLED as a graphic status display,
 # the LP5562 front LEDs and the hardware watchdog. Device-tree side:
 # device-tree/msm8953-ubiquiti-uck-g2-plus.dts; drivers: patches 0009-0010.
 { config, lib, pkgs, ... }:
@@ -7,6 +7,10 @@ let
   cfg = config.cloudkey;
   fwDir = "/var/lib/cloudkey-firmware";
   pathFor = with pkgs; [ coreutils util-linux gnugrep findutils diffutils ];
+  displayPython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.pillow ]);
+  displayProgram = pkgs.writeShellScriptBin "cloudkey-display" ''
+    exec ${displayPython}/bin/python ${./display/cloudkey_display.py} "$@"
+  '';
 in
 {
   options.cloudkey = {
@@ -31,14 +35,76 @@ in
       '';
     };
 
-    display.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = ''
-        Use the front OLED (160x60) as a text console on tty1 (20 x 7
-        characters) and show a status page: host name, address, uptime, load,
-        CPU temperature, plus up to three lines from /run/cloudkey-display/extra.
-      '';
+    display = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Render graphic status pages on the front OLED.";
+      };
+
+      pages = lib.mkOption {
+        type = lib.types.attrsOf (lib.types.submodule {
+          options = {
+            command = lib.mkOption {
+              type = lib.types.str;
+              description = "Command that prints one page as a JSON object.";
+            };
+            interval = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = 10;
+              description = "Seconds between plug-in runs.";
+            };
+            timeout = lib.mkOption {
+              type = lib.types.ints.positive;
+              default = 5;
+              description = "Maximum run time for this plug-in in seconds.";
+            };
+          };
+        });
+        default = { };
+        description = "Named plug-in commands that provide pages.";
+      };
+
+      rotateSeconds = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 8;
+        description = "Seconds to show each normal page.";
+      };
+
+      night = {
+        start = lib.mkOption {
+          type = lib.types.str;
+          default = "22:00";
+          description = "Local time when night dimming starts, in HH:MM format.";
+        };
+        end = lib.mkOption {
+          type = lib.types.str;
+          default = "07:00";
+          description = "Local time when night dimming ends, in HH:MM format.";
+        };
+        level = lib.mkOption {
+          type = lib.types.float;
+          default = 0.25;
+          description = "Night brightness from 0.0 to 1.0.";
+        };
+        blank = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          description = "Turn the display off during the night period.";
+        };
+      };
+
+      dayLevel = lib.mkOption {
+        type = lib.types.float;
+        default = 1.0;
+        description = "Day brightness from 0.0 to 1.0.";
+      };
+
+      fontPath = lib.mkOption {
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = "Optional TrueType font file. The default uses Pillow's built-in font.";
+      };
     };
 
     leds = lib.mkOption {
@@ -150,37 +216,53 @@ in
 
     (lib.mkIf cfg.display.enable {
       boot.kernelParams = [ "fbcon=font:VGA8x8" "logo.nologo" "vt.global_cursor_default=0" ];
-      # tty1 belongs to the status page, not to a login prompt.
+      # The renderer owns /dev/fb0: it puts tty1 in graphics mode (KDSETMODE),
+      # so the console draws no text over the pages. The small font keeps
+      # boot messages readable before the service starts.
       systemd.services."getty@tty1".enable = false;
       systemd.services."autovt@tty1".enable = false;
+      systemd.tmpfiles.rules = [
+        "d /run/cloudkey-display 0755 root root -"
+        "d /run/cloudkey-display/pages 0755 root root -"
+      ];
       systemd.services.cloudkey-display = {
-        description = "Status page on the front OLED (tty1)";
+        description = "Graphic status pages on the front OLED";
         wantedBy = [ "multi-user.target" ];
-        path = with pkgs; [ coreutils iproute2 gawk procps hostname ];
-        serviceConfig.Restart = "always";
-        script = ''
-          tty=/dev/tty1
-          extra=/run/cloudkey-display/extra
-          mkdir -p /run/cloudkey-display
-          while true; do
-            if [ -e /dev/fb0 ]; then
-              ip4=$(ip -4 -o addr show scope global | awk '{ sub("/.*", "", $4); print $4; exit }')
-              up=$(awk '{ d=int($1/86400); h=int($1%86400/3600); m=int($1%3600/60); printf "%dd %02d:%02d", d, h, m }' /proc/uptime)
-              load=$(cut -d' ' -f1 /proc/loadavg)
-              t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0)
-              {
-                printf '\033[H\033[2J'
-                printf '%.20s\n' "$(hostname)"
-                printf '%.20s\n' "''${ip4:-no address}"
-                printf 'up %.17s\n' "$up"
-                printf 'load %-5s %3sC\n' "$load" "$((t / 1000))"
-                [ -r "$extra" ] && head -n 3 "$extra" | cut -c1-20
-              } > "$tty" 2>/dev/null || true
-            fi
-            sleep 10
-          done
-        '';
+        environment = {
+          CLOUDKEY_DISPLAY_PAGES = builtins.toJSON cfg.display.pages;
+          CLOUDKEY_DISPLAY_ROTATE_SECONDS = toString cfg.display.rotateSeconds;
+          CLOUDKEY_DISPLAY_NIGHT = builtins.toJSON cfg.display.night;
+          CLOUDKEY_DISPLAY_DAY_LEVEL = toString cfg.display.dayLevel;
+        } // lib.optionalAttrs (cfg.display.fontPath != null) {
+          CLOUDKEY_DISPLAY_FONT = toString cfg.display.fontPath;
+        };
+        serviceConfig = {
+          Type = "simple";
+          ExecStart = "${displayProgram}/bin/cloudkey-display";
+          Restart = "always";
+          # Wait longer than 1 s after a crash, and never give up.
+          RestartSec = 10;
+        };
+        unitConfig.StartLimitIntervalSec = 0;
       };
+      assertions = [
+        {
+          assertion = cfg.display.dayLevel >= 0.0 && cfg.display.dayLevel <= 1.0;
+          message = "cloudkey.display.dayLevel must be between 0.0 and 1.0.";
+        }
+        {
+          assertion = cfg.display.night.level >= 0.0 && cfg.display.night.level <= 1.0;
+          message = "cloudkey.display.night.level must be between 0.0 and 1.0.";
+        }
+        {
+          assertion = builtins.match "([01][0-9]|2[0-3]):[0-5][0-9]" cfg.display.night.start != null;
+          message = "cloudkey.display.night.start must use HH:MM local time.";
+        }
+        {
+          assertion = builtins.match "([01][0-9]|2[0-3]):[0-5][0-9]" cfg.display.night.end != null;
+          message = "cloudkey.display.night.end must use HH:MM local time.";
+        }
+      ];
     })
 
     {

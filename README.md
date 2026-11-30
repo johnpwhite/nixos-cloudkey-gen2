@@ -28,7 +28,7 @@ Tested on real hardware (details and evidence in [docs/hardware.md](docs/hardwar
 | CPU frequency scaling (652.8-1804.8 MHz, schedutil) | works |
 | Watchdog (armed by systemd) | works |
 | Bluetooth | works on every boot |
-| Front OLED display (status page) and LEDs | works |
+| Front OLED display (graphic pages) and LEDs | works |
 | Hardware random number generator | works |
 | Wi-Fi, reset button actions, USB-C power, SSD in the bay, boot menu | not yet ([roadmap](docs/roadmap.md)) |
 
@@ -63,6 +63,7 @@ back up, test-boot, install, update.
 |---|---|
 | [Installation guide](docs/installation-guide.md) | Step by step, from stock firmware to NixOS |
 | [Hardware](docs/hardware.md) | What is inside, what each part needs, test results |
+| [Display pages](docs/display.md) | Page format, plug-ins, brightness, and previews |
 | [Boot architecture](docs/boot-architecture.md) | Bootloader, partitions, rollback layers |
 | [Backup](docs/backup.md) and [recovery](docs/recovery.md) | Keep the way back |
 | [ZFS root](docs/zfs-root.md) | Root file system on ZFS, and how to move a running unit to it |
