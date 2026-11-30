@@ -56,6 +56,8 @@ fi
 if [ ! -e "$state/pending" ]; then
     dd if="$bootdev" of="$state/previous.img.tmp" bs=1M 2>/dev/null
     mv "$state/previous.img.tmp" "$state/previous.img"
+    # Keep the system that previous.img starts: gc must not remove it (issue #8).
+    sh @pinPrevious@ "$state/previous.img" || true
 fi
 cp "$work/boot.img" "$state/current.img"
 dd if="$work/boot.img" of="$bootdev" bs=1M conv=fsync 2>/dev/null

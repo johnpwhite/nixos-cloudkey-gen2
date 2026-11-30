@@ -12,7 +12,7 @@ let
   pathFor = with pkgs; [ coreutils gnugrep gawk gzip findutils abootimg util-linux iproute2 iputils systemd ];
   installHook = pkgs.writeShellScript "cloudkey-install-bootimg" ''
     export PATH=${lib.makeBinPath pathFor}
-    exec ${pkgs.runtimeShell} ${pkgs.replaceVars ./boot/install-bootimg.sh { inherit dtbName; }} "$@"
+    exec ${pkgs.runtimeShell} ${pkgs.replaceVars ./boot/install-bootimg.sh { inherit dtbName; pinPrevious = ./boot/pin-previous.sh; }} "$@"
   '';
 in
 {
@@ -59,6 +59,7 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" "sshd.service" ];
     wants = [ "network-online.target" ];
+    environment.CK_PIN_PREVIOUS = "${./boot/pin-previous.sh}";
     path = pathFor;
     # Never run because of a "switch": the new image has not booted yet.
     restartIfChanged = false;

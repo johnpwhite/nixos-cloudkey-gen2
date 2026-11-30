@@ -27,6 +27,9 @@ hold=${CK_HOLD:-/run/cloudkey-hold}
 force_unhealthy=${CK_FORCE_UNHEALTHY:-/etc/cloudkey/force-unhealthy}
 log() { echo "cloudkey-boot-confirm: $*"; }
 
+# Every boot: keep the system that the rollback image starts (issue #8).
+[ -n "${CK_PIN_PREVIOUS:-}" ] && sh "$CK_PIN_PREVIOUS" "$state/previous.img"
+
 [ -e "$state/pending" ] || { log "boot not pending; nothing to do"; exit 0; }
 pending=$(cat "$state/pending")
 now=$(readlink -f "$booted" 2>/dev/null || echo none)
