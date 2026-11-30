@@ -72,6 +72,18 @@ fi
 # 6. Front display and LEDs
 [ -c /dev/fb0 ] && pass "display: /dev/fb0 ($(cat /sys/class/graphics/fb0/name 2>/dev/null)," \
 	"$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null))" || fail "display: no /dev/fb0"
+# With the DRM ssd130x driver (patch 0015): the panel size must be 160x60
+# (solomon,width/height) and the contrast control must exist.
+if grep -q ssd130x /sys/class/graphics/fb0/name 2>/dev/null; then
+	[ "$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)" = "160,60" ] &&
+		pass "display: ssd130x at 160x60" ||
+		fail "display: ssd130x size $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null), not 160,60"
+	bl=$(ls -d /sys/class/backlight/* 2>/dev/null | head -n 1)
+	[ -n "$bl" ] && pass "display: contrast control $(basename "$bl") (max $(cat "$bl/max_brightness"))" ||
+		fail "display: no backlight (contrast) device"
+else
+	info "display: driver $(cat /sys/class/graphics/fb0/name 2>/dev/null) (not ssd130x)"
+fi
 leds=$(ls /sys/class/leds 2>/dev/null | grep -ciE 'blue|white')
 [ "$leds" -ge 2 ] && pass "leds: $(ls /sys/class/leds | tr '\n' ' ')" || fail "leds: $leds of 2 (blue, white)"
 

@@ -416,20 +416,29 @@
 	};
 };
 
-/* Front OLED: Visionox SP8110, 160x60 grey (patch 0010, fb_sp8110). Wiring
+/* Front OLED: Visionox SP8110, 160x60 grey, SSD1322 controller. Wiring
  * from the stock device tree: SPI mode 3, reset GPIO 35 (active low), D/C
  * GPIO 87; avdd is pm8953_l10 (2.85 V) and dvdd pm8953_l5 (1.8 V), both on. */
 &spi_3 {
 	status = "okay";
 
+	/* DRM ssd130x driver with real SSD1322 support (patch 0015). The panel
+	 * is 160 px of the controller's 480, from pixel 160 (column 0x28).
+	 * Column remap (default), COM remap and odd/even COM split give the
+	 * remap byte 0x36 of the stock driver (picture upright). To go back to
+	 * the fbtft driver (patch 0010), use compatible "visionox,sp8110" with
+	 * buswidth = <8> and rotate = <180> instead of the solomon,* lines. */
 	display@0 {
-		compatible = "visionox,sp8110";
+		compatible = "solomon,ssd1322";
 		reg = <0>;
 		spi-max-frequency = <16000000>;
 		spi-cpol;
 		spi-cpha;
-		buswidth = <8>;
-		rotate = <180>;
+		solomon,width = <160>;
+		solomon,height = <60>;
+		solomon,col-offset = <160>;
+		solomon,com-invdir;
+		solomon,com-lrremap;
 		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
 		dc-gpios = <&tlmm 87 GPIO_ACTIVE_HIGH>;
 	};
