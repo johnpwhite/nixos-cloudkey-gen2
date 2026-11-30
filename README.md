@@ -65,6 +65,7 @@ back up, test-boot, install, update.
 | [Hardware](docs/hardware.md) | What is inside, what each part needs, test results |
 | [Boot architecture](docs/boot-architecture.md) | Bootloader, partitions, rollback layers |
 | [Backup](docs/backup.md) and [recovery](docs/recovery.md) | Keep the way back |
+| [ZFS root](docs/zfs-root.md) | Root file system on ZFS, and how to move a running unit to it |
 | [Research](docs/research.md) | Prior work and the state of mainline MSM8953 support |
 | [Roadmap](docs/roadmap.md) | What is missing, in priority order |
 | [Lessons learnt](docs/lessons-learnt.md) | Pitfalls that cost time |

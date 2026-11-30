@@ -69,5 +69,9 @@
       nixosConfigurations.example = nixpkgs.lib.nixosSystem {
         modules = [ self.nixosModules.default ./examples/minimal/configuration.nix ];
       };
+      # The same system with its root on ZFS (docs/zfs-root.md).
+      nixosConfigurations.example-zfs-root = nixpkgs.lib.nixosSystem {
+        modules = [ self.nixosModules.default ./examples/zfs-root/configuration.nix ];
+      };
     };
 }

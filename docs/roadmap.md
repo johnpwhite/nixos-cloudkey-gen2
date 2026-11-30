@@ -77,7 +77,16 @@ graphic status pages with icons and bars from JSON page plug-ins (issue #5).
 **Done when:** the hardware test shows `fb0` from `ssd130x` at 160x60, the
 pages rotate, and the display dims at night.
 
-## 10. Upstreaming
+## 10. Root file system on ZFS
+
+**Why:** compression, datasets with their own snapshots and backups, and
+checksums for the root on the eMMC.
+**How:** option `cloudkey.root.fsType = "zfs"` and the two-step move in
+[zfs-root.md](zfs-root.md) (issue #6). Tested in emulation.
+**Done when:** the move works on hardware, and a forced rollback in step 2
+returns to the step-1 root.
+
+## 11. Upstreaming
 
 Send the board DTS, the clock fix, the msm8953 USB3 QMP PHY entry, the
 qcom-spmi-pmic `qcom,pm8953` entry and the SSD1322 support for the DRM

@@ -3,7 +3,8 @@
 #
 # Boot architecture (docs/adr/0002-boot-architecture.md):
 #   stock LK "aboot" -> Android boot image in eMMC partition "boot" (p42)
-#   -> NixOS stage 1 -> root file system on eMMC partition "appdata" (p47).
+#   -> NixOS stage 1 -> root file system on eMMC partition "appdata" (p47),
+#      ext4 or a ZFS pool (root.nix).
 # The stock recovery image (p43) is never written.
 { config, lib, pkgs, ... }:
 let
@@ -15,15 +16,17 @@ let
   '';
 in
 {
-  imports = [ ./boot/confirm-options.nix ./kernel-option.nix ./cpufreq.nix ./peripherals.nix ];
+  imports = [ ./root.nix ./boot/confirm-options.nix ./kernel-option.nix ./cpufreq.nix ./peripherals.nix ];
 
   boot.kernelPackages = config.cloudkey.linuxPackagesFor config.cloudkey.kernel;
   boot.kernelParams = [ "console=ttyMSM0,115200n8" "loglevel=4" ];
 
-  # Everything the boot needs is built into the kernel; no initrd modules.
+  # Everything the boot needs is built into the kernel; no initrd modules,
+  # except zfs (out of tree) when the root is on ZFS (root.nix).
   boot.initrd.includeDefaultModules = false;
   boot.initrd.availableKernelModules = lib.mkForce [ ];
-  boot.initrd.kernelModules = lib.mkForce [ ];
+  boot.initrd.kernelModules = lib.mkForce
+    (lib.optionals (config.cloudkey.root.fsType == "zfs") [ "zfs" ]);
   boot.initrd.systemd.enable = false;      # scripted stage 1 (preFailCommands)
   boot.initrd.compressor = "gzip";
 
@@ -48,12 +51,6 @@ in
   boot.loader.external = {
     enable = true;
     installHook = installHook;
-  };
-
-  fileSystems."/" = {
-    device = "/dev/disk/by-partlabel/appdata";
-    fsType = "ext4";
-    autoResize = true;
   };
 
   # Boot-level rollback (see boot/boot-confirm.sh).

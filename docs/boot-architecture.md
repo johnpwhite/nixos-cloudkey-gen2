@@ -23,7 +23,8 @@
    on every `nixos-rebuild switch|boot`.
 3. **Root file system:** ext4 on eMMC p47 (`appdata`, 19.1 GiB), mounted by
    partition label. The stock UniFi OS partitions p44–p46 stay untouched.
-   A SATA SSD can hold bulk data later.
+   A SATA SSD can hold bulk data later. Optional: the root on a ZFS pool on
+   p47 instead of ext4 (`cloudkey.root.fsType = "zfs"`, [zfs-root.md](zfs-root.md)).
 4. **Rollback, three layers:**
    - stage 1 fails (no root file system) → initrd copies the stock recovery
      image into p42 and reboots → recovery mode (telnet);
