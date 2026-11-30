@@ -263,6 +263,54 @@ def test_grid_title_does_not_run_into_the_first_icon():
     assert cloudkey_display.WIDTH == 160
 
 
+def test_address_prefers_a_network_address_over_a_32_alias(monkeypatch):
+    """Regression (issue #7): a /32 service alias listed first was shown
+    instead of the host's own address."""
+    import cloudkey_display
+
+    monkeypatch.delenv("CLOUDKEY_DISPLAY_ADDRESS", raising=False)
+    ip_json = json.dumps([
+        {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1", "prefixlen": 8}]},
+        {"ifname": "eth0", "addr_info": [
+            {"family": "inet", "local": "10.0.0.3", "prefixlen": 32},
+            {"family": "inet", "local": "10.0.0.236", "prefixlen": 24},
+        ]},
+    ])
+    assert cloudkey_display.ipv4_address(ip_json) == "10.0.0.236"
+    only_alias = json.dumps([{"ifname": "eth0", "addr_info": [{"family": "inet", "local": "10.0.0.3", "prefixlen": 32}]}])
+    assert cloudkey_display.ipv4_address(only_alias) == "10.0.0.3"
+    monkeypatch.setenv("CLOUDKEY_DISPLAY_ADDRESS", "10.9.9.9")
+    assert cloudkey_display.ipv4_address(ip_json) == "10.9.9.9"
+
+
+def test_extra_page_lines_get_real_labels(tmp_path):
+    """Regression (issue #7): extra lines showed the labels Line 1, Line 2."""
+    path = tmp_path / "extra"
+    path.write_text("Battery: OL 100%\nrun 30 min\nok\n", encoding="utf-8")
+    page = extra_page(path, now=0)
+    assert page is not None
+    assert [(i["label"], i["value"]) for i in page.data["items"]] == [
+        ("Battery", "OL 100%"), ("run", "30 min"), ("Info", "ok"),
+    ]
+
+
+def test_two_item_values_share_one_font_size():
+    """Regression (issue #7): each value was sized alone, so a short and a
+    long value had different text heights."""
+    page = {"version": 1, "title": "Extra", "ttl": 60, "items": [
+        {"label": "A", "value": "OL 100% and more text"},
+        {"label": "B", "value": "30 min"},
+    ]}
+    image = render_page(page)
+
+    def ink_height(x0, x1):
+        rows = [y for y in range(26, 52) if any(image.getpixel((x, y)) > 0 for x in range(x0, x1))]
+        return max(rows) - min(rows) if rows else 0
+
+    left, right = ink_height(4, 76), ink_height(84, 156)
+    assert abs(left - right) <= 2, f"value heights differ: {left} vs {right}"
+
+
 def test_claim_console_without_a_tty_does_not_fail(tmp_path):
     import cloudkey_display
 

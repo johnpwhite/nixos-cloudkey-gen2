@@ -13,6 +13,11 @@ pages every eight seconds by default. A page that has passed its `ttl` is not
 shown. An alert page takes priority and stays on screen until it is removed or
 expires.
 
+The address on the system page is the first global IPv4 address with a network
+prefix, so a /32 alias does not hide the host address. Set
+`cloudkey.display.address` to show a fixed text instead. In the extra file, write
+a line as `Label: value` to set its label; otherwise the first word is the label.
+
 ## Page format
 
 Each plug-in command must print one JSON object to standard output. Programs

@@ -220,7 +220,41 @@ def _positive_number(value: Any, default: float) -> float:
     return number
 
 
-def ipv4_address() -> str:
+def ipv4_address(ip_json: str | None = None) -> str:
+    """Return the address to show: CLOUDKEY_DISPLAY_ADDRESS if set; else the
+    first global IPv4 address with a network prefix (shorter than /32), so a
+    /32 alias added for a service does not hide the host's own address
+    (issue #7); else the first global address; else the ioctl fallback."""
+    override = os.environ.get("CLOUDKEY_DISPLAY_ADDRESS", "").strip()
+    if override:
+        return override
+    if ip_json is None:
+        try:
+            ip_json = subprocess.run(
+                ["ip", "-j", "-4", "addr", "show", "scope", "global"],
+                capture_output=True, text=True, timeout=2, check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            ip_json = ""
+    try:
+        addresses = [
+            (info["local"], int(info.get("prefixlen", 32)))
+            for interface in json.loads(ip_json or "[]")
+            if interface.get("ifname") != "lo"
+            for info in interface.get("addr_info", [])
+            if info.get("family") == "inet" and info.get("local")
+        ]
+    except (ValueError, TypeError, KeyError, AttributeError):
+        addresses = []
+    for address, prefix in addresses:
+        if prefix < 32:
+            return address
+    if addresses:
+        return addresses[0][0]
+    return _ioctl_ipv4_address()
+
+
+def _ioctl_ipv4_address() -> str:
     """Return an IPv4 address from the first non-loopback interface."""
     try:
         import fcntl
@@ -296,13 +330,28 @@ def system_page(
     )
 
 
+def _extra_item(line: str) -> dict[str, str]:
+    """Label and value for one line of the legacy extra file (issue #7):
+    "Label: value" gives that label; else the first word is the label and
+    the rest the value; a single word is the value under "Info"."""
+    text = line.strip()[:256]
+    if ": " in text:
+        label, value = text.split(": ", 1)
+        if label.strip() and value.strip():
+            return {"label": label.strip(), "value": value.strip()}
+    words = text.split(None, 1)
+    if len(words) == 2:
+        return {"label": words[0], "value": words[1]}
+    return {"label": "Info", "value": text}
+
+
 def extra_page(path: pathlib.Path = EXTRA_FILE, now: float | None = None) -> Page | None:
     """Show up to three lines from the legacy extra status file."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()[:3]
     except (OSError, UnicodeError):
         return None
-    items = [{"label": f"Line {index}", "value": line.strip()[:256]} for index, line in enumerate(lines, 1) if line.strip()]
+    items = [_extra_item(line) for line in lines if line.strip()]
     if not items:
         return None
     return validate_page(
@@ -472,6 +521,13 @@ def render_page(page: Page | dict[str, Any], font_path: str | None = None) -> Im
 
     if len(items) == 2:
         cell_width = WIDTH // 2
+        # One font size for both values (issue #7): the largest that fits both.
+        shared = 16
+        for item in items:
+            for size in range(shared, 9, -1):
+                shared = size
+                if _text_width(draw, _value_text(item), _font(size, font_path)) <= cell_width - 10:
+                    break
         for index, item in enumerate(items):
             x = index * cell_width + 4
             icon_box = (x + 55, 17, x + 72, 34)
@@ -479,11 +535,7 @@ def render_page(page: Page | dict[str, Any], font_path: str | None = None) -> Im
             label_font = _font(9, font_path)
             draw.text((x, 14), _fit_text(draw, _safe_display_text(item["label"]), label_font, 65), fill=200, font=label_font)
             value = _value_text(item)
-            value_font = _font(16, font_path)
-            for size in range(16, 9, -1):
-                value_font = _font(size, font_path)
-                if _text_width(draw, value, value_font) <= cell_width - 10:
-                    break
+            value_font = _font(shared, font_path)
             draw.text((x, 29), _fit_text(draw, value, value_font, cell_width - 10), fill=255, font=value_font)
             _draw_bar(draw, item, (x, 52, x + cell_width - 8, 58))
         return image

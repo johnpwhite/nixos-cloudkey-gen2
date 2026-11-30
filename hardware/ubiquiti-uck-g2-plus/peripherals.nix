@@ -105,6 +105,16 @@ in
         default = null;
         description = "Optional TrueType font file. The default uses Pillow's built-in font.";
       };
+
+      address = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        example = "192.0.2.10";
+        description = ''
+          Text for the "IP" item of the system page. The default shows the
+          first global IPv4 address with a network prefix (not a /32 alias).
+        '';
+      };
     };
 
     leds = lib.mkOption {
@@ -235,7 +245,10 @@ in
           CLOUDKEY_DISPLAY_DAY_LEVEL = toString cfg.display.dayLevel;
         } // lib.optionalAttrs (cfg.display.fontPath != null) {
           CLOUDKEY_DISPLAY_FONT = toString cfg.display.fontPath;
+        } // lib.optionalAttrs (cfg.display.address != null) {
+          CLOUDKEY_DISPLAY_ADDRESS = cfg.display.address;
         };
+        path = [ pkgs.iproute2 ];   # `ip -j addr` for the system page address
         serviceConfig = {
           Type = "simple";
           ExecStart = "${displayProgram}/bin/cloudkey-display";
