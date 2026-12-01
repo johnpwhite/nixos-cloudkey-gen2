@@ -139,6 +139,8 @@ framebuffer console then draws no text or cursor over the pages. Boot messages
 use a small font before the service starts. The renderer writes only changed
 frames. It waits for `/dev/fb0` if the display driver loads late. Only root can
 write page files. The service keeps the tty 1 login prompt disabled.
+On `SIGTERM` or `SIGINT`, the renderer restores tty 1 to text mode before it
+closes the terminal.
 
 ## Previews
 

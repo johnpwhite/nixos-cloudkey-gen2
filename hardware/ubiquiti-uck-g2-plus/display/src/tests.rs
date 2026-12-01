@@ -96,7 +96,16 @@ fn renders_bar_and_alert_page_to_png() {
         .render(&page(&bar, "bar", 0.0), 0.0)
         .iter()
         .any(|v| *v > 0));
-    assert!(page(&alert, "alert", 0.0).data.alert);
+    let alert_page = page(&alert, "alert", 0.0);
+    assert!(alert_page.data.alert);
+    let alert_frame = renderer.render(&alert_page, 0.0);
+    assert!(alert_frame.iter().any(|v| *v > 0));
+    let dir = temp_dir("alert-render");
+    let path = dir.join("alert.png");
+    write_png(&path, &alert_frame).unwrap();
+    let decoder = png::Decoder::new(File::open(path).unwrap());
+    let reader = decoder.read_info().unwrap();
+    assert_eq!((reader.info().width, reader.info().height), (160, 60));
 }
 
 #[test]
@@ -371,6 +380,27 @@ fn address_prefers_a_network_address_over_a_32_alias() {
 }
 
 #[test]
+fn overlong_address_override_does_not_panic_when_building_system_page() {
+    let override_value = "x".repeat(MAX_TEXT_LENGTH + 1);
+    let address = ipv4_address_with_override(Some("[]"), &override_value);
+    let page = std::panic::catch_unwind(|| {
+        system_page(
+            100.0,
+            Some("System"),
+            Some(&address),
+            Some("1d 00:00"),
+            Some("0"),
+            Some("40.0"),
+        )
+    })
+    .expect("system page construction must not panic");
+    assert_eq!(
+        page.data.items[0].value.as_str().map(str::len),
+        Some(MAX_TEXT_LENGTH)
+    );
+}
+
+#[test]
 fn extra_page_lines_get_real_labels() {
     let dir = temp_dir("extra");
     let path = dir.join("extra");
@@ -435,6 +465,19 @@ fn claim_console_without_a_tty_does_not_fail() {
 }
 
 #[test]
+fn console_cleanup_sets_text_mode_through_the_ioctl_seam() {
+    let mut mode_seen = None;
+    let result = restore_console_with(17, |fd, request, mode| {
+        assert_eq!(fd, 17);
+        assert_eq!(request, 0x4B3A as libc::Ioctl);
+        mode_seen = Some(mode);
+        0
+    });
+    assert_eq!(result, 0);
+    assert_eq!(mode_seen, Some(KD_TEXT));
+}
+
+#[test]
 fn flow_validation_accepts_good_flows_and_rejects_invalid_data() {
     let mut raw = make_data(4);
     raw["flows"] = serde_json::json!([{"from":0,"to":1,"level":40},{"from":0,"to":3,"level":100}]);
@@ -458,18 +501,18 @@ fn flow_validation_accepts_good_flows_and_rejects_invalid_data() {
 #[test]
 fn flow_lanes_join_the_correct_icon_edges_in_both_directions() {
     let expected = [
-        (0, 1, (64, 9), (96, 9)),
-        (1, 0, (96, 9), (64, 9)),
-        (2, 3, (64, 50), (96, 50)),
-        (3, 2, (96, 50), (64, 50)),
-        (0, 2, (54, 19), (54, 40)),
-        (2, 0, (54, 40), (54, 19)),
-        (1, 3, (106, 19), (106, 40)),
-        (3, 1, (106, 40), (106, 19)),
-        (0, 3, (64, 18), (96, 41)),
-        (3, 0, (96, 41), (64, 18)),
-        (2, 1, (64, 41), (96, 18)),
-        (1, 2, (96, 18), (64, 41)),
+        (0, 1, (64, 11), (96, 11)),
+        (1, 0, (96, 11), (64, 11)),
+        (2, 3, (64, 48), (96, 48)),
+        (3, 2, (96, 48), (64, 48)),
+        (0, 2, (54, 21), (54, 38)),
+        (2, 0, (54, 38), (54, 21)),
+        (1, 3, (106, 21), (106, 38)),
+        (3, 1, (106, 38), (106, 21)),
+        (0, 3, (64, 20), (96, 38)),
+        (3, 0, (96, 38), (64, 20)),
+        (2, 1, (64, 38), (96, 20)),
+        (1, 2, (96, 20), (64, 38)),
     ];
     for (from, to, start, end) in expected {
         assert_eq!(flow_lane(from, to), (start, end));
@@ -543,7 +586,58 @@ fn flow_values_use_the_largest_fitting_size_then_ellipsis() {
     let (size, value) = fit_flow_value(&renderer.font, long, 42);
     assert_eq!(size, 10);
     assert!(value.ends_with("..."));
-    assert!(text_width(&renderer.font, size as f32, &value) <= 42.0);
+    assert!(text_ink_width(&renderer.font, size as f32, &value) <= 42);
+}
+
+#[test]
+fn rendered_flow_values_fit_their_ink_boxes_and_survive_burn_in_shifts() {
+    let mut raw = make_data(4);
+    raw["items"][0]["value"] = Value::String("12.3".into());
+    raw["items"][0]["unit"] = Value::String("kW".into());
+    raw["items"][1]["value"] = Value::String("12.3".into());
+    raw["items"][1]["unit"] = Value::String("kW".into());
+    raw["items"][2]["value"] = Value::String("100".into());
+    raw["items"][2]["unit"] = Value::String("%".into());
+    raw["items"][3]["value"] = Value::String("100".into());
+    raw["items"][3]["unit"] = Value::String("%".into());
+    raw["flows"] = serde_json::json!([
+        {"from":0,"to":1,"level":40},
+        {"from":2,"to":3,"level":100}
+    ]);
+    let parsed = page(&raw, "flow-ink-bounds", 0.0);
+    let renderer = Renderer::bundled();
+    for item in &parsed.data.items {
+        let value = value_text(item);
+        let (size, fitted) = fit_flow_value(&renderer.font, &value, 42);
+        assert_eq!(fitted, value, "fitting value must not add an ellipsis");
+        assert!(text_ink_width(&renderer.font, size as f32, &fitted) <= 42);
+    }
+
+    let frame = renderer.render(&parsed, 0.0);
+    for y in 0..HEIGHT {
+        assert_eq!(frame[y * WIDTH], 0);
+        assert_eq!(frame[y * WIDTH + 1], 0);
+        assert_eq!(frame[y * WIDTH + 158], 0);
+        assert_eq!(frame[y * WIDTH + 159], 0);
+    }
+    for x in 0..WIDTH {
+        assert_eq!(frame[x], 0);
+        assert_eq!(frame[WIDTH + x], 0);
+        assert_eq!(frame[58 * WIDTH + x], 0);
+        assert_eq!(frame[59 * WIDTH + x], 0);
+    }
+
+    let original_ink = frame.iter().filter(|pixel| **pixel > 0).count();
+    for path_step in 0..BURN_IN_PATH.len() {
+        let mut shifted = frame.clone();
+        let mut scratch = vec![0; WIDTH * HEIGHT];
+        move_for_burn_in_with_scratch(&mut shifted, &mut scratch, (path_step * 30) as f64, 30);
+        assert_eq!(
+            shifted.iter().filter(|pixel| **pixel > 0).count(),
+            original_ink,
+            "burn-in shift clipped flow node ink at step {path_step}"
+        );
+    }
 }
 
 #[test]

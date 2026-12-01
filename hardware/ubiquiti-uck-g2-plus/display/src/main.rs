@@ -6,8 +6,68 @@ use cloudkey_display::{
 use serde_json::Value;
 use std::env;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static STOP_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn request_stop(_: libc::c_int) {
+    STOP_REQUESTED.store(true, Ordering::Relaxed);
+}
+
+fn install_stop_handlers() -> Result<(), String> {
+    STOP_REQUESTED.store(false, Ordering::Relaxed);
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = request_stop as *const () as libc::sighandler_t;
+    action.sa_flags = 0;
+    if unsafe { libc::sigemptyset(&mut action.sa_mask) } != 0 {
+        return Err(format!(
+            "cannot prepare signal handler: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        if unsafe { libc::sigaction(signal, &action, std::ptr::null_mut()) } != 0 {
+            return Err(format!(
+                "cannot install signal handler: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoopAction {
+    Continue,
+    Stop,
+}
+
+fn run_display_loop<E>(
+    stop_requested: &AtomicBool,
+    mut step: impl FnMut() -> Result<LoopAction, E>,
+) -> Result<(), E> {
+    while !stop_requested.load(Ordering::Relaxed) {
+        if step()? == LoopAction::Stop {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn sleep_until_or_stopped(deadline: Instant, stop_requested: &AtomicBool) -> bool {
+    loop {
+        if stop_requested.load(Ordering::Relaxed) {
+            return false;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        thread::sleep(remaining.min(Duration::from_millis(50)));
+    }
+}
 
 #[derive(Default)]
 struct Args {
@@ -178,9 +238,13 @@ fn execute(args: Args) -> Result<(), String> {
         return Ok(());
     }
 
+    install_stop_handlers()?;
     let _console = claim_console(Path::new("/dev/tty1"));
     if args.once {
         for (index, page) in pages.iter().enumerate() {
+            if STOP_REQUESTED.load(Ordering::Relaxed) {
+                break;
+            }
             let frame =
                 render_environment_frame(&renderer, page, now_seconds(), &night, day_level, 0.0)?;
             write_framebuffer(
@@ -189,7 +253,10 @@ fn execute(args: Args) -> Result<(), String> {
                 Path::new("/sys/class/graphics/fb0"),
             )?;
             if index + 1 < pages.len() {
-                thread::sleep(Duration::from_secs_f64(rotate_seconds));
+                let deadline = Instant::now() + Duration::from_secs_f64(rotate_seconds);
+                if !sleep_until_or_stopped(deadline, &STOP_REQUESTED) {
+                    break;
+                }
             }
         }
         return Ok(());
@@ -206,10 +273,13 @@ fn execute(args: Args) -> Result<(), String> {
     let mut burn_scratch = vec![0; WIDTH * HEIGHT];
     let mut cached_pages = Vec::new();
     let mut page_refresh = -1.0;
-    loop {
+    run_display_loop::<String>(&STOP_REQUESTED, || {
         let now_instant = Instant::now();
-        if now_instant < next_frame {
-            thread::sleep(next_frame - now_instant);
+        if now_instant < next_frame && !sleep_until_or_stopped(next_frame, &STOP_REQUESTED) {
+            return Ok(LoopAction::Stop);
+        }
+        if STOP_REQUESTED.load(Ordering::Relaxed) {
+            return Ok(LoopAction::Stop);
         }
         let wall_time = now_seconds();
         let monotonic_now = monotonic_origin.elapsed().as_secs_f64();
@@ -279,7 +349,7 @@ fn execute(args: Args) -> Result<(), String> {
                     }
                     has_last_frame = false;
                     next_frame = Instant::now() + Duration::from_secs(4);
-                    continue;
+                    return Ok(LoopAction::Continue);
                 }
             }
         }
@@ -290,7 +360,9 @@ fn execute(args: Args) -> Result<(), String> {
             let skips = (late / period.as_secs_f64()).floor() as u32 + 1;
             next_frame += period * skips;
         }
-    }
+        Ok(LoopAction::Continue)
+    })?;
+    Ok(())
 }
 
 fn main() {
@@ -298,5 +370,41 @@ fn main() {
     if let Err(error) = result {
         eprintln!("cloudkey-display: {error}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn service_loop_exits_when_stop_flag_is_set() {
+        let stop_requested = AtomicBool::new(false);
+        let mut frames = 0;
+        run_display_loop(&stop_requested, || {
+            frames += 1;
+            stop_requested.store(true, Ordering::Relaxed);
+            Ok::<_, ()>(LoopAction::Continue)
+        })
+        .unwrap();
+        assert_eq!(frames, 1);
+    }
+
+    #[test]
+    fn frame_wait_returns_promptly_when_stop_flag_is_set() {
+        let stop_requested = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&stop_requested);
+        let signal_thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(10));
+            signal.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        assert!(!sleep_until_or_stopped(
+            started + Duration::from_secs(1),
+            &stop_requested
+        ));
+        signal_thread.join().unwrap();
+        assert!(started.elapsed() < Duration::from_millis(250));
     }
 }

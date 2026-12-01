@@ -503,7 +503,7 @@ fn query_ip_json() -> Option<String> {
 pub fn ipv4_address_with_override(ip_json: Option<&str>, override_value: &str) -> String {
     let trimmed = override_value.trim();
     if !trimmed.is_empty() {
-        return trimmed.into();
+        return trimmed.chars().take(MAX_TEXT_LENGTH).collect();
     }
     let json = ip_json
         .map(str::to_owned)
@@ -564,7 +564,7 @@ fn ioctl_ipv4_address() -> String {
             }
             *slot = byte;
         }
-        let result = unsafe { libc::ioctl(fd, 0x8915, request.as_mut_ptr()) };
+        let result = unsafe { libc::ioctl(fd, 0x8915 as libc::Ioctl, request.as_mut_ptr()) };
         if result == 0 {
             let bytes: [u8; 4] = request[20..24].try_into().unwrap_or([0; 4]);
             let address = Ipv4Addr::from(bytes);
@@ -590,10 +590,8 @@ pub fn system_page(
     load: Option<&str>,
     temperature: Option<&str>,
 ) -> Page {
-    let hostname = hostname.map(str::to_owned).unwrap_or_else(system_hostname);
-    let address = address
-        .map(str::to_owned)
-        .unwrap_or_else(|| ipv4_address(None));
+    let hostname = bounded_non_empty_text(hostname, system_hostname);
+    let address = bounded_non_empty_text(address, || ipv4_address(None));
     let uptime = uptime.map(str::to_owned).unwrap_or_else(|| {
         fs::read_to_string("/proc/uptime")
             .ok()
@@ -621,16 +619,66 @@ pub fn system_page(
             .map(|value| format!("{:.1}", value / 1000.0))
             .unwrap_or_else(|| "unknown".into())
     });
-    let raw = serde_json::json!({
-        "version":1, "title":hostname, "ttl":5,
-        "items":[
-            {"label":"IP","value":address,"icon":"network"},
-            {"label":"UP","value":uptime,"icon":"clock"},
-            {"label":"LOAD","value":load},
-            {"label":"CPU","value":temperature,"unit":"C","icon":"thermometer"}
-        ]
-    });
-    validate_page(&raw, "system", now).expect("built-in system page is valid")
+    let uptime = bounded_non_empty_text(Some(&uptime), || "unknown".into());
+    let load = bounded_non_empty_text(Some(&load), || "unknown".into());
+    let temperature = bounded_non_empty_text(Some(&temperature), || "unknown".into());
+    Page {
+        source_id: "system".into(),
+        updated_at: now,
+        data: PageData {
+            title: hostname,
+            ttl: 5.0,
+            alert: false,
+            flows: Vec::new(),
+            items: vec![
+                Item {
+                    label: "IP".into(),
+                    value: Value::String(bounded_non_empty_text(Some(&address), || {
+                        "no address".into()
+                    })),
+                    unit: None,
+                    icon: Some("network".into()),
+                    bar: None,
+                },
+                Item {
+                    label: "UP".into(),
+                    value: Value::String(bounded_non_empty_text(Some(&uptime), || {
+                        "unknown".into()
+                    })),
+                    unit: None,
+                    icon: Some("clock".into()),
+                    bar: None,
+                },
+                Item {
+                    label: "LOAD".into(),
+                    value: Value::String(bounded_non_empty_text(Some(&load), || "unknown".into())),
+                    unit: None,
+                    icon: None,
+                    bar: None,
+                },
+                Item {
+                    label: "CPU".into(),
+                    value: Value::String(bounded_non_empty_text(Some(&temperature), || {
+                        "unknown".into()
+                    })),
+                    unit: Some("C".into()),
+                    icon: Some("thermometer".into()),
+                    bar: None,
+                },
+            ],
+        },
+    }
+}
+
+fn bounded_non_empty_text(value: Option<&str>, fallback: impl FnOnce() -> String) -> String {
+    let bounded = value
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| text.chars().take(MAX_TEXT_LENGTH).collect::<String>());
+    match bounded.filter(|text| !text.is_empty()) {
+        Some(text) => text,
+        None => fallback().chars().take(MAX_TEXT_LENGTH).collect(),
+    }
 }
 
 fn system_hostname() -> String {
@@ -904,11 +952,11 @@ impl Renderer {
             let (x0, _, x1, _) = text_box;
             let max_width = (x1 - x0) as usize;
             let (size, value) = fit_flow_value(&self.font, &value_text(item), max_width);
-            let text_width = text_width(&self.font, size as f32, &value);
+            let (ink_left, ink_right) = text_ink_bounds(&self.font, size as f32, &value);
             let text_x = if right_aligned {
-                (x1 as f32 - text_width).round() as i32
+                x1 - ink_right
             } else {
-                x0
+                x0 - ink_left
             };
             self.text(p, size as f32, text_x, text_y, &value, 255);
         }
@@ -968,6 +1016,29 @@ fn text_width(font: &Font, size: f32, text: &str) -> f32 {
         .sum()
 }
 
+fn text_ink_bounds(font: &Font, size: f32, text: &str) -> (i32, i32) {
+    let mut cursor = 0.0f32;
+    let mut bounds: Option<(i32, i32)> = None;
+    for ch in text.chars() {
+        let metrics = font.metrics(ch, size);
+        let left = cursor.round() as i32 + metrics.xmin;
+        let right = left + metrics.width as i32;
+        if metrics.width > 0 && metrics.height > 0 {
+            bounds = Some(match bounds {
+                Some((min_x, max_x)) => (min_x.min(left), max_x.max(right)),
+                None => (left, right),
+            });
+        }
+        cursor += metrics.advance_width;
+    }
+    bounds.unwrap_or((0, 0))
+}
+
+fn text_ink_width(font: &Font, size: f32, text: &str) -> usize {
+    let (left, right) = text_ink_bounds(font, size, text);
+    (right - left).max(0) as usize
+}
+
 fn fit_text(font: &Font, size: f32, text: &str, max_width: usize) -> String {
     if max_width == 0 {
         return String::new();
@@ -989,12 +1060,21 @@ fn fit_text(font: &Font, size: f32, text: &str, max_width: usize) -> String {
 
 fn fit_flow_value(font: &Font, text: &str, max_width: usize) -> (u8, String) {
     for size in (10..=14).rev() {
-        if text_width(font, size as f32, text) <= max_width as f32 {
+        if text_ink_width(font, size as f32, text) <= max_width {
             return (size, text.to_owned());
         }
     }
     let size = 10;
-    (size, fit_text(font, size as f32, text, max_width))
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        let mut candidate: String = chars.iter().collect();
+        candidate.push_str("...");
+        if text_ink_width(font, size as f32, &candidate) <= max_width {
+            return (size, candidate);
+        }
+        chars.pop();
+    }
+    (size, String::new())
 }
 
 fn for_each_flow_dot(
@@ -1265,37 +1345,37 @@ fn draw_bar(p: &mut [u8], bar: Option<f64>, b: (i32, i32, i32, i32)) {
 
 pub fn flow_lane(from: usize, to: usize) -> ((i32, i32), (i32, i32)) {
     match (from, to) {
-        (0, 1) => ((64, 9), (96, 9)),
-        (1, 0) => ((96, 9), (64, 9)),
-        (2, 3) => ((64, 50), (96, 50)),
-        (3, 2) => ((96, 50), (64, 50)),
-        (0, 2) => ((54, 19), (54, 40)),
-        (2, 0) => ((54, 40), (54, 19)),
-        (1, 3) => ((106, 19), (106, 40)),
-        (3, 1) => ((106, 40), (106, 19)),
-        (0, 3) => ((64, 18), (96, 41)),
-        (3, 0) => ((96, 41), (64, 18)),
-        (2, 1) => ((64, 41), (96, 18)),
-        (1, 2) => ((96, 18), (64, 41)),
+        (0, 1) => ((64, 11), (96, 11)),
+        (1, 0) => ((96, 11), (64, 11)),
+        (2, 3) => ((64, 48), (96, 48)),
+        (3, 2) => ((96, 48), (64, 48)),
+        (0, 2) => ((54, 21), (54, 38)),
+        (2, 0) => ((54, 38), (54, 21)),
+        (1, 3) => ((106, 21), (106, 38)),
+        (3, 1) => ((106, 38), (106, 21)),
+        (0, 3) => ((64, 20), (96, 38)),
+        (3, 0) => ((96, 38), (64, 20)),
+        (2, 1) => ((64, 38), (96, 20)),
+        (1, 2) => ((96, 20), (64, 38)),
         _ => ((0, 0), (0, 0)),
     }
 }
 
 pub fn flow_text_box(index: usize) -> (i32, i32, i32, i32) {
     match index {
-        0 => (2, 0, 44, 19),
-        1 => (116, 0, 158, 19),
-        2 => (2, 40, 44, 59),
-        _ => (116, 40, 158, 59),
+        0 => (2, 2, 44, 19),
+        1 => (116, 2, 158, 19),
+        2 => (2, 40, 44, 58),
+        _ => (116, 40, 158, 58),
     }
 }
 
 pub fn flow_icon_box(index: usize) -> (i32, i32, i32, i32) {
     match index {
-        0 => (46, 1, 62, 17),
-        1 => (98, 1, 114, 17),
-        2 => (46, 42, 62, 58),
-        _ => (98, 42, 114, 58),
+        0 => (46, 3, 62, 19),
+        1 => (98, 3, 114, 19),
+        2 => (46, 40, 62, 56),
+        _ => (98, 40, 114, 56),
     }
 }
 
@@ -1355,7 +1435,7 @@ pub fn local_night_factor(
     night: f64,
     blank: bool,
 ) -> Result<f64, String> {
-    let timestamp = now as libc::time_t;
+    let timestamp = now as _;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     if unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) }.is_null() {
         return Err("cannot read local time".into());
@@ -1566,9 +1646,33 @@ pub fn write_framebuffer(grey: &[u8], device: &Path, sysfs: &Path) -> Result<(),
     Ok(())
 }
 
-pub fn claim_console(tty: &Path) -> Option<File> {
-    const KDSETMODE: libc::c_ulong = 0x4B3A;
-    const KD_GRAPHICS: libc::c_ulong = 0x01;
+const KDSETMODE: libc::c_ulong = 0x4B3A;
+const KD_TEXT: libc::c_int = 0x00;
+const KD_GRAPHICS: libc::c_int = 0x01;
+
+fn restore_console_with(
+    fd: std::os::fd::RawFd,
+    mut ioctl: impl FnMut(std::os::fd::RawFd, libc::Ioctl, libc::c_int) -> libc::c_int,
+) -> libc::c_int {
+    ioctl(fd, KDSETMODE as libc::Ioctl, KD_TEXT)
+}
+
+fn restore_console(fd: std::os::fd::RawFd) {
+    let _ = restore_console_with(fd, |fd, request, mode| unsafe {
+        libc::ioctl(fd, request, mode)
+    });
+}
+
+pub struct ConsoleGuard(File);
+
+impl Drop for ConsoleGuard {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        restore_console(self.0.as_raw_fd());
+    }
+}
+
+pub fn claim_console(tty: &Path) -> Option<ConsoleGuard> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
     let file = File::options()
@@ -1578,7 +1682,7 @@ pub fn claim_console(tty: &Path) -> Option<File> {
         .open(tty)
         .ok();
     if let Some(file) = &file {
-        if unsafe { libc::ioctl(file.as_raw_fd(), KDSETMODE, KD_GRAPHICS) } < 0 {
+        if unsafe { libc::ioctl(file.as_raw_fd(), KDSETMODE as libc::Ioctl, KD_GRAPHICS) } < 0 {
             eprintln!(
                 "cloudkey-display: cannot set {} to graphics mode",
                 tty.display()
@@ -1587,7 +1691,7 @@ pub fn claim_console(tty: &Path) -> Option<File> {
     } else {
         eprintln!("cloudkey-display: cannot open {}", tty.display());
     }
-    file
+    file.map(ConsoleGuard)
 }
 
 #[derive(Default)]
