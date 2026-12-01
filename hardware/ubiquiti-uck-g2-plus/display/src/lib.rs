@@ -889,40 +889,28 @@ impl Renderer {
         for flow in data.flows.iter().filter(|flow| flow.level > 0.0) {
             let (start, end) = flow_lane(flow.from, flow.to);
             draw_line(p, start.0, start.1, end.0, end.1, 40, 1);
-            let dx = (end.0 - start.0) as f64;
-            let dy = (end.1 - start.1) as f64;
-            let length = (dx * dx + dy * dy).sqrt();
-            if length < 1.0 {
-                continue;
-            }
-            let speed = 8.0 + (flow.level - 1.0).max(0.0) * (32.0 / 99.0);
-            let phase = (time_seconds.max(0.0) * speed).rem_euclid(8.0);
-            let mut distance = phase;
-            while distance <= length {
-                let t = distance / length;
-                let x = (start.0 as f64 + dx * t).round() as i32;
-                let y = (start.1 as f64 + dy * t).round() as i32;
+            for_each_flow_dot(start, end, flow.level, time_seconds, |x, y| {
                 fill_rect(p, x, y, x + 1, y + 1, 255);
-                distance += 8.0;
-            }
+            });
         }
         for (index, item) in data.items.iter().enumerate() {
-            let (icon_box, text_x, text_y, max_width) = match index {
-                0 => ((50, 2, 64, 16), 4, 4, 43),
-                1 => ((96, 2, 110, 16), 112, 4, 44),
-                2 => ((50, 44, 64, 58), 4, 46, 43),
-                _ => ((96, 44, 110, 58), 112, 46, 44),
+            let (icon_box, text_box, text_y, right_aligned) = match index {
+                0 => (flow_icon_box(0), flow_text_box(0), 0, false),
+                1 => (flow_icon_box(1), flow_text_box(1), 0, true),
+                2 => (flow_icon_box(2), flow_text_box(2), 40, false),
+                _ => (flow_icon_box(3), flow_text_box(3), 40, true),
             };
             draw_icon(p, item.icon.as_deref(), icon_box, item.bar);
-            let value = value_text(item);
-            self.text(
-                p,
-                11.0,
-                text_x,
-                text_y,
-                &fit_text(&self.font, 11.0, &value, max_width),
-                255,
-            );
+            let (x0, _, x1, _) = text_box;
+            let max_width = (x1 - x0) as usize;
+            let (size, value) = fit_flow_value(&self.font, &value_text(item), max_width);
+            let text_width = text_width(&self.font, size as f32, &value);
+            let text_x = if right_aligned {
+                (x1 as f32 - text_width).round() as i32
+            } else {
+                x0
+            };
+            self.text(p, size as f32, text_x, text_y, &value, 255);
         }
     }
 
@@ -997,6 +985,44 @@ fn fit_text(font: &Font, size: f32, text: &str, max_width: usize) -> String {
         chars.pop();
     }
     String::new()
+}
+
+fn fit_flow_value(font: &Font, text: &str, max_width: usize) -> (u8, String) {
+    for size in (10..=14).rev() {
+        if text_width(font, size as f32, text) <= max_width as f32 {
+            return (size, text.to_owned());
+        }
+    }
+    let size = 10;
+    (size, fit_text(font, size as f32, text, max_width))
+}
+
+fn for_each_flow_dot(
+    start: (i32, i32),
+    end: (i32, i32),
+    level: f64,
+    time_seconds: f64,
+    mut draw: impl FnMut(i32, i32),
+) {
+    if level <= 0.0 {
+        return;
+    }
+    let dx = (end.0 - start.0) as f64;
+    let dy = (end.1 - start.1) as f64;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length < 1.0 {
+        return;
+    }
+    let speed = 8.0 + (level - 1.0).max(0.0) * (32.0 / 99.0);
+    let phase = (time_seconds.max(0.0) * speed).rem_euclid(8.0);
+    let mut distance = phase;
+    while distance <= length {
+        let t = distance / length;
+        let x = (start.0 as f64 + dx * t).round() as i32;
+        let y = (start.1 as f64 + dy * t).round() as i32;
+        draw(x, y);
+        distance += 8.0;
+    }
 }
 
 fn draw_text(p: &mut [u8], font: &Font, size: f32, x: i32, y: i32, text: &str, color: u8) {
@@ -1238,21 +1264,38 @@ fn draw_bar(p: &mut [u8], bar: Option<f64>, b: (i32, i32, i32, i32)) {
 }
 
 pub fn flow_lane(from: usize, to: usize) -> ((i32, i32), (i32, i32)) {
-    let port = |index| match index {
-        0 => (68, 19),
-        1 => (92, 19),
-        2 => (68, 41),
-        _ => (92, 41),
-    };
-    (port(from), port(to))
+    match (from, to) {
+        (0, 1) => ((64, 9), (96, 9)),
+        (1, 0) => ((96, 9), (64, 9)),
+        (2, 3) => ((64, 50), (96, 50)),
+        (3, 2) => ((96, 50), (64, 50)),
+        (0, 2) => ((54, 19), (54, 40)),
+        (2, 0) => ((54, 40), (54, 19)),
+        (1, 3) => ((106, 19), (106, 40)),
+        (3, 1) => ((106, 40), (106, 19)),
+        (0, 3) => ((64, 18), (96, 41)),
+        (3, 0) => ((96, 41), (64, 18)),
+        (2, 1) => ((64, 41), (96, 18)),
+        (1, 2) => ((96, 18), (64, 41)),
+        _ => ((0, 0), (0, 0)),
+    }
 }
 
 pub fn flow_text_box(index: usize) -> (i32, i32, i32, i32) {
     match index {
-        0 => (3, 3, 48, 17),
-        1 => (111, 3, 157, 17),
-        2 => (3, 45, 48, 59),
-        _ => (111, 45, 157, 59),
+        0 => (2, 0, 44, 19),
+        1 => (116, 0, 158, 19),
+        2 => (2, 40, 44, 59),
+        _ => (116, 40, 158, 59),
+    }
+}
+
+pub fn flow_icon_box(index: usize) -> (i32, i32, i32, i32) {
+    match index {
+        0 => (46, 1, 62, 17),
+        1 => (98, 1, 114, 17),
+        2 => (46, 42, 62, 58),
+        _ => (98, 42, 114, 58),
     }
 }
 

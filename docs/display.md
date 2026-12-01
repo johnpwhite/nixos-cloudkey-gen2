@@ -73,13 +73,16 @@ invalid.
 
 A page with an active flow uses the FLOW layout. Item 0 is in the top-left
 corner. Item 1 is in the top-right corner. Items 2 and 3 are in the lower
-corners. Each corner shows the item's icon and value. The layout hides the
-title and labels to keep the centre clear.
+corners. Each corner shows the item's icon and a large value with its unit.
+The value starts at 14 pixels and shrinks to 10 pixels before it is shortened
+with three dots. The layout hides the title and labels.
 
-Each flow has a faint lane. Bright dots move from its `from` item to its `to` item.
-The dots are about eight pixels apart. They move at about 8 pixels per second at
-level 1 and about 40 pixels per second at level 100.
-The battery icon still uses its `bar` value.
+Each flow has a faint lane that joins the facing edges of its two icons. The
+lanes run across the top and bottom, along each side, or diagonally through the
+centre. Bright dots move from its `from` item to its `to` item. The dots are
+about eight pixels apart. They move at about 8 pixels per second at level 1
+and about 40 pixels per second at level 100. The battery icon still uses its
+`bar` value.
 
 The renderer ignores invalid JSON and invalid pages. It limits each plug-in to
 its configured timeout. A failed command does not stop the display loop. The

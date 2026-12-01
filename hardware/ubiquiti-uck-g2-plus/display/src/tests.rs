@@ -456,28 +456,114 @@ fn flow_validation_accepts_good_flows_and_rejects_invalid_data() {
 }
 
 #[test]
-fn flow_layout_puts_no_lane_pixel_inside_a_node_text_box() {
+fn flow_lanes_join_the_correct_icon_edges_in_both_directions() {
+    let expected = [
+        (0, 1, (64, 9), (96, 9)),
+        (1, 0, (96, 9), (64, 9)),
+        (2, 3, (64, 50), (96, 50)),
+        (3, 2, (96, 50), (64, 50)),
+        (0, 2, (54, 19), (54, 40)),
+        (2, 0, (54, 40), (54, 19)),
+        (1, 3, (106, 19), (106, 40)),
+        (3, 1, (106, 40), (106, 19)),
+        (0, 3, (64, 18), (96, 41)),
+        (3, 0, (96, 41), (64, 18)),
+        (2, 1, (64, 41), (96, 18)),
+        (1, 2, (96, 18), (64, 41)),
+    ];
+    for (from, to, start, end) in expected {
+        assert_eq!(flow_lane(from, to), (start, end));
+        let (lane_start, lane_end) = flow_lane(from, to);
+        assert!(point_box_distance(lane_start, flow_icon_box(from)) <= 3.0);
+        assert!(point_box_distance(lane_end, flow_icon_box(to)) <= 3.0);
+    }
+}
+
+fn point_box_distance(point: (i32, i32), bounds: (i32, i32, i32, i32)) -> f64 {
+    let (x, y) = point;
+    let (x0, y0, x1, y1) = bounds;
+    let dx = (x0 - x).max(0).max(x - x1);
+    let dy = (y0 - y).max(0).max(y - y1);
+    ((dx * dx + dy * dy) as f64).sqrt()
+}
+
+fn assert_outside_node_boxes(x: i32, y: i32) {
+    for index in 0..4 {
+        let (x0, y0, x1, y1) = flow_text_box(index);
+        assert!(
+            !(x0..=x1).contains(&x) || !(y0..=y1).contains(&y),
+            "flow pixel enters node value box"
+        );
+        let (x0, y0, x1, y1) = flow_icon_box(index);
+        assert!(
+            !(x0..=x1).contains(&x) || !(y0..=y1).contains(&y),
+            "flow pixel enters node icon box"
+        );
+    }
+}
+
+#[test]
+fn flow_lanes_and_dots_never_enter_node_text_or_icon_boxes() {
     for (from, to) in [(0, 1), (2, 3), (0, 2), (1, 3), (0, 3), (2, 1)] {
         let (start, end) = flow_lane(from, to);
-        let dx = end.0 - start.0;
-        let dy = end.1 - start.1;
-        let steps = dx.abs().max(dy.abs());
-        for n in 0..=steps {
-            let x = start.0 + dx * n / steps.max(1);
-            let y = start.1 + dy * n / steps.max(1);
-            for index in 0..4 {
-                let (x0, y0, x1, y1) = flow_text_box(index);
-                assert!(
-                    !(x0..=x1).contains(&x) || !(y0..=y1).contains(&y),
-                    "lane enters node text box"
-                );
-            }
+        let mut lane = vec![0; WIDTH * HEIGHT];
+        draw_line(&mut lane, start.0, start.1, end.0, end.1, 40, 1);
+        for pixel in lane
+            .iter()
+            .enumerate()
+            .filter_map(|(pixel, grey)| (*grey > 0).then_some(pixel))
+        {
+            assert_outside_node_boxes((pixel % WIDTH) as i32, (pixel / WIDTH) as i32);
+        }
+
+        for frame in 0..100 {
+            for_each_flow_dot(start, end, 100.0, frame as f64 * 0.04, |x, y| {
+                for dot_y in y..=y + 1 {
+                    for dot_x in x..=x + 1 {
+                        assert_outside_node_boxes(dot_x, dot_y);
+                    }
+                }
+            });
         }
     }
 }
 
 #[test]
-fn flow_dots_move_between_two_frames() {
+fn flow_values_use_the_largest_fitting_size_then_ellipsis() {
+    let renderer = Renderer::bundled();
+    let (size, value) = fit_flow_value(&renderer.font, "6 kW", 42);
+    assert_eq!(size, 14);
+    assert_eq!(value, "6 kW");
+
+    let (size, value) = fit_flow_value(&renderer.font, "6.2 kW", 42);
+    assert_eq!(size, 13);
+    assert_eq!(value, "6.2 kW");
+
+    let long = "123456789012345678901234567890 kW";
+    let (size, value) = fit_flow_value(&renderer.font, long, 42);
+    assert_eq!(size, 10);
+    assert!(value.ends_with("..."));
+    assert!(text_width(&renderer.font, size as f32, &value) <= 42.0);
+}
+
+#[test]
+fn flow_dots_move_between_two_frames_in_the_flow_direction() {
+    for (from, to) in [(0, 1), (2, 3), (0, 2), (1, 3), (0, 3), (2, 1)] {
+        let (start, end) = flow_lane(from, to);
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        for_each_flow_dot(start, end, 100.0, 0.0, |x, y| first.push((x, y)));
+        for_each_flow_dot(start, end, 100.0, 0.04, |x, y| second.push((x, y)));
+        assert!(!first.is_empty());
+        assert!(!second.is_empty());
+        let movement = (second[0].0 - first[0].0) * (end.0 - start.0)
+            + (second[0].1 - first[0].1) * (end.1 - start.1);
+        assert!(movement > 0, "dots moved against flow {from} to {to}");
+    }
+}
+
+#[test]
+fn rendered_flow_dots_move_between_two_frames() {
     let mut raw = make_data(4);
     raw["flows"] = serde_json::json!([{"from":0,"to":1,"level":100}]);
     let parsed = page(&raw, "flow", 0.0);
