@@ -18,17 +18,9 @@
       hw = ./hardware/ubiquiti-uck-g2-plus;
       kernel = import (hw + "/kernel.nix") { inherit pkgsCross pkgsBuild; lts = true; };
       kernel_6_19 = import (hw + "/kernel.nix") { inherit pkgsCross pkgsBuild; };
-      displayPackage = pkgsCross.rustPlatform.buildRustPackage {
-        pname = "cloudkey-display";
-        version = "0.1.0";
-        src = ./hardware/ubiquiti-uck-g2-plus/display;
-        cargoLock.lockFile = ./hardware/ubiquiti-uck-g2-plus/display/Cargo.lock;
-        doCheck = false;
-        meta = {
-          description = "Small grayscale status display renderer";
-          platforms = [ "aarch64-linux" ];
-        };
-      };
+      # A static binary avoids adding a second cross glibc and gcc runtime
+      # (about 57 MB) to the system closure.
+      displayPackage = pkgsCross.pkgsStatic.callPackage ./hardware/ubiquiti-uck-g2-plus/display/package.nix { };
       bootimg = args: import (hw + "/boot/bootimg.nix") ({ inherit pkgsBuild; } // args);
 
       # First-boot probe: static busybox + dropbear, key-only SSH, dead-man
