@@ -301,7 +301,8 @@ pub fn parse_plugin_output(
 /// Run a shell plug-in in its own process group and kill the group at timeout.
 pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, String> {
     use std::os::unix::process::CommandExt;
-    let mut child = Command::new("sh")
+    // Absolute path: a service PATH may hold no shell (NixOS units do not).
+    let mut child = Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
         .stdin(Stdio::null())

@@ -122,3 +122,38 @@ fn frames_render_a_selected_flow_page_at_the_configured_fps() {
     assert_ne!(first, second);
     assert_ne!(second, third);
 }
+
+/// Regression (2 Dec 2026): a service PATH without `sh` made every plug-in fail with
+/// "No such file or directory". Plug-ins must start through /bin/sh, not a PATH lookup.
+#[test]
+fn plugins_run_when_path_has_no_shell() {
+    let root = temp_dir();
+    let empty_path = root.join("empty-bin");
+    fs::create_dir(&empty_path).unwrap();
+    let page_dir = root.join("pages");
+    fs::create_dir(&page_dir).unwrap();
+    let output = root.join("preview");
+    let plugins = r#"{"power":{"command":"printf '%s' '{\"version\":1,\"title\":\"Plug\",\"ttl\":30,\"items\":[{\"label\":\"A\",\"value\":\"1\"}]}'","interval":10,"timeout":5}}"#;
+    let result = command()
+        .env("PATH", &empty_path)
+        .env("CLOUDKEY_DISPLAY_PAGES", plugins)
+        .args([
+            "--png-dir",
+            output.to_str().unwrap(),
+            "--page-dir",
+            page_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "stderr: {stderr}");
+    assert!(
+        !stderr.contains("plug-in power failed"),
+        "plug-in failed without sh on PATH: {stderr}"
+    );
+    let files = fs::read_dir(&output).unwrap().count();
+    assert!(
+        files >= 2,
+        "the system page and the plug-in page must render"
+    );
+}
