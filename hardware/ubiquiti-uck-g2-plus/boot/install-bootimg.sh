@@ -11,7 +11,9 @@
 # It refuses to write if any check fails. It never touches another partition.
 set -eu
 top=${1:?usage: install-bootimg.sh <system-toplevel>}
-state=/boot/cloudkey
+# Test overrides (tests/unit/install-bootimg-pin-test.sh): CK_STATE,
+# CK_BOOTDEV, CK_BOOT_MAX_BYTES.
+state=${CK_STATE:-/boot/cloudkey}
 mkdir -p "$state"
 
 part() {
@@ -20,7 +22,11 @@ part() {
     done
     return 1
 }
-bootdev=$(part boot) || { echo "no partition named boot" >&2; exit 1; }
+if [ -n "${CK_BOOTDEV:-}" ]; then
+    bootdev=$CK_BOOTDEV
+else
+    bootdev=$(part boot) || { echo "no partition named boot" >&2; exit 1; }
+fi
 
 dtb=$(find "$top/dtbs/" -name '@dtbName@' | head -1)
 [ -n "$dtb" ] || { echo "DTB @dtbName@ not found in $top/dtbs" >&2; exit 1; }
@@ -42,11 +48,20 @@ abootimg --create "$work/boot.img" -f "$work/bootimg.cfg" -k "$work/Image.gz-dtb
 
 [ "$(head -c 8 "$work/boot.img")" = "ANDROID!" ] || { echo "bad image header" >&2; exit 1; }
 size=$(stat -c %s "$work/boot.img")
-max=$(( $(cat "/sys/class/block/${bootdev#/dev/}/size") * 512 ))
+if [ -n "${CK_BOOT_MAX_BYTES:-}" ]; then
+    max=$CK_BOOT_MAX_BYTES
+else
+    max=$(( $(cat "/sys/class/block/${bootdev#/dev/}/size") * 512 ))
+fi
 [ "$size" -le "$max" ] || { echo "image $size > partition $max" >&2; exit 1; }
 
 new_sha=$(sha256sum "$work/boot.img" | cut -d' ' -f1)
 cur_sha=$(head -c "$size" "$bootdev" | sha256sum | cut -d' ' -f1)
+# Keep an existing rollback image's system alive on every install-hook run,
+# including when the new image is already present or a boot is still pending.
+if [ -e "$state/previous.img" ]; then
+    sh @pinPrevious@ "$state/previous.img" || true
+fi
 if [ "$new_sha" = "$cur_sha" ]; then
     echo "boot partition already holds this image"; exit 0
 fi
