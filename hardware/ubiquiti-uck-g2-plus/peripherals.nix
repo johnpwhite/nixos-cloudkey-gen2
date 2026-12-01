@@ -7,10 +7,6 @@ let
   cfg = config.cloudkey;
   fwDir = "/var/lib/cloudkey-firmware";
   pathFor = with pkgs; [ coreutils util-linux gnugrep findutils diffutils ];
-  displayPython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.pillow ]);
-  displayProgram = pkgs.writeShellScriptBin "cloudkey-display" ''
-    exec ${displayPython}/bin/python ${./display/cloudkey_display.py} "$@"
-  '';
 in
 {
   options.cloudkey = {
@@ -42,6 +38,12 @@ in
         description = "Render graphic status pages on the front OLED.";
       };
 
+      package = lib.mkOption {
+        type = lib.types.package;
+        default = pkgs.callPackage ./display/package.nix { };
+        description = "Rust display renderer package.";
+      };
+
       pages = lib.mkOption {
         type = lib.types.attrsOf (lib.types.submodule {
           options = {
@@ -69,6 +71,12 @@ in
         type = lib.types.ints.positive;
         default = 8;
         description = "Seconds to show each normal page.";
+      };
+
+      fps = lib.mkOption {
+        type = lib.types.ints.positive;
+        default = 25;
+        description = "Frames per second while a page has an active flow.";
       };
 
       night = {
@@ -103,7 +111,7 @@ in
       fontPath = lib.mkOption {
         type = lib.types.nullOr lib.types.path;
         default = null;
-        description = "Optional TrueType font file. The default uses Pillow's built-in font.";
+        description = "Optional TrueType or OpenType font file. The default uses the bundled Aileron font.";
       };
 
       address = lib.mkOption {
@@ -243,6 +251,7 @@ in
           CLOUDKEY_DISPLAY_ROTATE_SECONDS = toString cfg.display.rotateSeconds;
           CLOUDKEY_DISPLAY_NIGHT = builtins.toJSON cfg.display.night;
           CLOUDKEY_DISPLAY_DAY_LEVEL = toString cfg.display.dayLevel;
+          CLOUDKEY_DISPLAY_FPS = toString cfg.display.fps;
         } // lib.optionalAttrs (cfg.display.fontPath != null) {
           CLOUDKEY_DISPLAY_FONT = toString cfg.display.fontPath;
         } // lib.optionalAttrs (cfg.display.address != null) {
@@ -251,7 +260,7 @@ in
         path = [ pkgs.iproute2 ];   # `ip -j addr` for the system page address
         serviceConfig = {
           Type = "simple";
-          ExecStart = "${displayProgram}/bin/cloudkey-display";
+          ExecStart = "${cfg.display.package}/bin/cloudkey-display";
           Restart = "always";
           # Wait longer than 1 s after a crash, and never give up.
           RestartSec = 10;
@@ -266,6 +275,10 @@ in
         {
           assertion = cfg.display.night.level >= 0.0 && cfg.display.night.level <= 1.0;
           message = "cloudkey.display.night.level must be between 0.0 and 1.0.";
+        }
+        {
+          assertion = cfg.display.fps <= 239;
+          message = "cloudkey.display.fps must be between 1 and 239.";
         }
         {
           assertion = builtins.match "([01][0-9]|2[0-3]):[0-5][0-9]" cfg.display.night.start != null;
