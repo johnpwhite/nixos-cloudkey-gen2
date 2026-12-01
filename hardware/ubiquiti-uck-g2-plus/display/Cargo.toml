@@ -1,0 +1,19 @@
+[package]
+name = "cloudkey-display"
+version = "0.1.0"
+edition = "2021"
+description = "Status page renderer for a small greyscale framebuffer"
+
+[lib]
+name = "cloudkey_display"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cloudkey-display"
+path = "src/main.rs"
+
+[dependencies]
+fontdue = "0.9"
+libc = "0.2"
+png = "0.17"
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }

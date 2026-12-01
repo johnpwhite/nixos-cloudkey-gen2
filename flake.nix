@@ -18,6 +18,17 @@
       hw = ./hardware/ubiquiti-uck-g2-plus;
       kernel = import (hw + "/kernel.nix") { inherit pkgsCross pkgsBuild; lts = true; };
       kernel_6_19 = import (hw + "/kernel.nix") { inherit pkgsCross pkgsBuild; };
+      displayPackage = pkgsCross.rustPlatform.buildRustPackage {
+        pname = "cloudkey-display";
+        version = "0.1.0";
+        src = ./hardware/ubiquiti-uck-g2-plus/display;
+        cargoLock.lockFile = ./hardware/ubiquiti-uck-g2-plus/display/Cargo.lock;
+        doCheck = false;
+        meta = {
+          description = "Small grayscale status display renderer";
+          platforms = [ "aarch64-linux" ];
+        };
+      };
       bootimg = args: import (hw + "/boot/bootimg.nix") ({ inherit pkgsBuild; } // args);
 
       # First-boot probe: static busybox + dropbear, key-only SSH, dead-man
@@ -55,12 +66,14 @@
         imports = [ hw ];
         cloudkey.kernel = lib.mkDefault kernel;
         cloudkey.linuxPackagesFor = lib.mkDefault pkgsCross.linuxPackagesFor;
+        cloudkey.display.package = lib.mkDefault displayPackage;
       };
 
       lib = { inherit mkTestBootimg mkInstallImages; };
 
       packages.${buildSystem} = {
         inherit kernel kernel_6_19;
+        cloudkey-display = displayPackage;
         default = kernel;
         kernel-config = kernel.configfile;
       };
