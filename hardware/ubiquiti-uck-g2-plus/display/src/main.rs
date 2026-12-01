@@ -1,6 +1,6 @@
 use cloudkey_display::{
-    claim_console, collect_pages, load_environment, render_environment_frame, safe_name,
-    move_for_burn_in_with_scratch, write_framebuffer, write_png, Page, PageRotation,
+    claim_console, collect_pages, load_environment, move_for_burn_in_with_scratch,
+    render_environment_frame, safe_name, write_framebuffer, write_png, Page, PageRotation,
     PluginPoller, Renderer, DEFAULT_PAGE_DIR, EXTRA_FILE, HEIGHT, WIDTH,
 };
 use serde_json::Value;
@@ -29,26 +29,50 @@ fn arguments() -> Result<Args, String> {
     while let Some(arg) = input.next() {
         match arg.as_str() {
             "--png" => args.png = Some(PathBuf::from(input.next().ok_or("--png requires a file")?)),
-            "--png-dir" => args.png_dir = Some(PathBuf::from(input.next().ok_or("--png-dir requires a directory")?)),
+            "--png-dir" => {
+                args.png_dir = Some(PathBuf::from(
+                    input.next().ok_or("--png-dir requires a directory")?,
+                ))
+            }
             "--frames" => {
                 let dir = PathBuf::from(input.next().ok_or("--frames requires a directory")?);
-                let count = input.next().ok_or("--frames requires a frame count")?.parse::<usize>().map_err(|_| "--frames count must be an integer")?;
+                let count = input
+                    .next()
+                    .ok_or("--frames requires a frame count")?
+                    .parse::<usize>()
+                    .map_err(|_| "--frames count must be an integer")?;
                 args.frames = Some((dir, count));
             }
             "--once" => args.once = true,
-            "--page-dir" => args.page_dir = Some(PathBuf::from(input.next().ok_or("--page-dir requires a directory")?)),
-            "--font" => args.font = Some(PathBuf::from(input.next().ok_or("--font requires a file")?)),
-            "--help" | "-h" => { usage(); std::process::exit(0); }
+            "--page-dir" => {
+                args.page_dir = Some(PathBuf::from(
+                    input.next().ok_or("--page-dir requires a directory")?,
+                ))
+            }
+            "--font" => {
+                args.font = Some(PathBuf::from(input.next().ok_or("--font requires a file")?))
+            }
+            "--help" | "-h" => {
+                usage();
+                std::process::exit(0);
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
-    let output_modes = usize::from(args.png.is_some()) + usize::from(args.png_dir.is_some()) + usize::from(args.frames.is_some());
-    if output_modes > 1 { return Err("--png, --png-dir, and --frames cannot be used together".into()); }
+    let output_modes = usize::from(args.png.is_some())
+        + usize::from(args.png_dir.is_some())
+        + usize::from(args.frames.is_some());
+    if output_modes > 1 {
+        return Err("--png, --png-dir, and --frames cannot be used together".into());
+    }
     Ok(args)
 }
 
 fn now_seconds() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
 }
 
 fn run_plugins_once(configuration: &[(String, Value)]) -> Vec<Page> {
@@ -63,7 +87,11 @@ fn run_plugins_once(configuration: &[(String, Value)]) -> Vec<Page> {
             eprintln!("cloudkey-display: plug-in {name} has no command");
             continue;
         }
-        let timeout = options.get("timeout").and_then(Value::as_f64).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(5.0);
+        let timeout = options
+            .get("timeout")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(5.0);
         match cloudkey_display::run_plugin(command, timeout, &format!("plugin:{name}")) {
             Ok(page) => pages.push(page),
             Err(error) => eprintln!("cloudkey-display: plug-in {name} failed: {error}"),
@@ -73,15 +101,29 @@ fn run_plugins_once(configuration: &[(String, Value)]) -> Vec<Page> {
 }
 
 fn pages_for_output(plugins: &[(String, Value)], page_dir: &Path, one_shot: bool) -> Vec<Page> {
-    let plugin_pages = if one_shot { run_plugins_once(plugins) } else { Vec::new() };
-    collect_pages(now_seconds(), page_dir, &plugin_pages, Path::new(EXTRA_FILE))
+    let plugin_pages = if one_shot {
+        run_plugins_once(plugins)
+    } else {
+        Vec::new()
+    };
+    collect_pages(
+        now_seconds(),
+        page_dir,
+        &plugin_pages,
+        Path::new(EXTRA_FILE),
+    )
 }
 
 fn selected_preview_page(pages: &[Page]) -> Result<&Page, String> {
     let mut rotation = PageRotation::default();
     let selected = rotation.select(pages, now_seconds(), 8.0)?;
-    if selected.data.alert { return Ok(selected); }
-    Ok(pages.iter().find(|page| page.has_active_flow()).unwrap_or(selected))
+    if selected.data.alert {
+        return Ok(selected);
+    }
+    Ok(pages
+        .iter()
+        .find(|page| page.has_active_flow())
+        .unwrap_or(selected))
 }
 
 fn make_renderer(font: Option<&Path>, env_font: Option<String>) -> Result<Renderer, String> {
@@ -94,8 +136,11 @@ fn make_renderer(font: Option<&Path>, env_font: Option<String>) -> Result<Render
 
 fn execute(args: Args) -> Result<(), String> {
     let (plugins, night, rotate_seconds, day_level, fps, env_font) = load_environment()?;
-    let page_dir = args.page_dir.unwrap_or_else(|| env::var("CLOUDKEY_DISPLAY_PAGE_DIR")
-        .map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(DEFAULT_PAGE_DIR)));
+    let page_dir = args.page_dir.unwrap_or_else(|| {
+        env::var("CLOUDKEY_DISPLAY_PAGE_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(DEFAULT_PAGE_DIR))
+    });
     let renderer = make_renderer(args.font.as_deref(), env_font)?;
     let preview_mode = args.png.is_some() || args.png_dir.is_some() || args.frames.is_some();
     let pages = pages_for_output(&plugins, &page_dir, preview_mode || args.once);
@@ -120,7 +165,14 @@ fn execute(args: Args) -> Result<(), String> {
         let page = selected_preview_page(&pages)?;
         for index in 0..count {
             let animation_seconds = index as f64 / fps;
-            let frame = render_environment_frame(&renderer, page, now + animation_seconds, &night, day_level, animation_seconds)?;
+            let frame = render_environment_frame(
+                &renderer,
+                page,
+                now + animation_seconds,
+                &night,
+                day_level,
+                animation_seconds,
+            )?;
             write_png(&directory.join(format!("{index:04}.png")), &frame)?;
         }
         return Ok(());
@@ -129,26 +181,15 @@ fn execute(args: Args) -> Result<(), String> {
     let _console = claim_console(Path::new("/dev/tty1"));
     if args.once {
         for (index, page) in pages.iter().enumerate() {
-            if page.has_active_flow() {
-                let end = Instant::now() + Duration::from_secs_f64(rotate_seconds);
-                let period = Duration::from_secs_f64(1.0 / fps);
-                let origin = Instant::now();
-                let mut deadline = origin;
-                while Instant::now() < end {
-                    if Instant::now() < deadline { thread::sleep(deadline - Instant::now()); }
-                    let elapsed = origin.elapsed().as_secs_f64();
-                    let frame = render_environment_frame(&renderer, page, now + elapsed, &night, day_level, elapsed)?;
-                    write_framebuffer(&frame, Path::new("/dev/fb0"), Path::new("/sys/class/graphics/fb0"))?;
-                    deadline += period;
-                    if deadline <= Instant::now() {
-                        let late = Instant::now().duration_since(deadline).as_secs_f64();
-                        deadline += period * ((late / period.as_secs_f64()).floor() as u32 + 1);
-                    }
-                }
-            } else {
-                let frame = render_environment_frame(&renderer, page, now_seconds(), &night, day_level, 0.0)?;
-                write_framebuffer(&frame, Path::new("/dev/fb0"), Path::new("/sys/class/graphics/fb0"))?;
-                if index + 1 < pages.len() { thread::sleep(Duration::from_secs_f64(rotate_seconds)); }
+            let frame =
+                render_environment_frame(&renderer, page, now_seconds(), &night, day_level, 0.0)?;
+            write_framebuffer(
+                &frame,
+                Path::new("/dev/fb0"),
+                Path::new("/sys/class/graphics/fb0"),
+            )?;
+            if index + 1 < pages.len() {
+                thread::sleep(Duration::from_secs_f64(rotate_seconds));
             }
         }
         return Ok(());
@@ -167,7 +208,9 @@ fn execute(args: Args) -> Result<(), String> {
     let mut page_refresh = -1.0;
     loop {
         let now_instant = Instant::now();
-        if now_instant < next_frame { thread::sleep(next_frame - now_instant); }
+        if now_instant < next_frame {
+            thread::sleep(next_frame - now_instant);
+        }
         let wall_time = now_seconds();
         let monotonic_now = monotonic_origin.elapsed().as_secs_f64();
         poller.poll(monotonic_now);
@@ -180,21 +223,55 @@ fn execute(args: Args) -> Result<(), String> {
             );
             page_refresh = monotonic_now;
         }
-        let pages: Vec<Page> = cached_pages.iter().filter(|page| page.is_fresh(wall_time)).cloned().collect();
+        let pages: Vec<Page> = cached_pages
+            .iter()
+            .filter(|page| page.is_fresh(wall_time))
+            .cloned()
+            .collect();
         let selected = rotation.select(&pages, wall_time, rotate_seconds)?;
         let animation = selected.has_active_flow();
-        let period = if animation { Duration::from_secs_f64(1.0 / fps) } else { Duration::from_secs(1) };
-        renderer.render_into(&mut frame, &selected.data, if animation { monotonic_now } else { 0.0 });
-        let start = night.get("start").and_then(Value::as_str).unwrap_or("22:00");
+        let period = if animation {
+            Duration::from_secs_f64(1.0 / fps)
+        } else {
+            Duration::from_secs(1)
+        };
+        renderer.render_into(
+            &mut frame,
+            &selected.data,
+            if animation { monotonic_now } else { 0.0 },
+        );
+        let start = night
+            .get("start")
+            .and_then(Value::as_str)
+            .unwrap_or("22:00");
         let end = night.get("end").and_then(Value::as_str).unwrap_or("07:00");
-        let night_level = night.get("level").and_then(Value::as_f64).filter(|n| n.is_finite()).unwrap_or(0.25);
+        let night_level = night
+            .get("level")
+            .and_then(Value::as_f64)
+            .filter(|n| n.is_finite())
+            .unwrap_or(0.25);
         let blank = night.get("blank").and_then(Value::as_bool).unwrap_or(false);
-        let factor = cloudkey_display::local_night_factor(wall_time, start, end, day_level, night_level, blank)?;
+        let factor = cloudkey_display::local_night_factor(
+            wall_time,
+            start,
+            end,
+            day_level,
+            night_level,
+            blank,
+        )?;
         cloudkey_display::apply_brightness(&mut frame, factor);
         move_for_burn_in_with_scratch(&mut frame, &mut burn_scratch, wall_time, 30);
         if !has_last_frame || last_frame != frame {
-            match write_framebuffer(&frame, Path::new("/dev/fb0"), Path::new("/sys/class/graphics/fb0")) {
-                Ok(()) => { std::mem::swap(&mut frame, &mut last_frame); has_last_frame = true; waiting_for_framebuffer = false; }
+            match write_framebuffer(
+                &frame,
+                Path::new("/dev/fb0"),
+                Path::new("/sys/class/graphics/fb0"),
+            ) {
+                Ok(()) => {
+                    std::mem::swap(&mut frame, &mut last_frame);
+                    has_last_frame = true;
+                    waiting_for_framebuffer = false;
+                }
                 Err(error) => {
                     if !waiting_for_framebuffer {
                         eprintln!("cloudkey-display: waiting for the framebuffer: {error}");

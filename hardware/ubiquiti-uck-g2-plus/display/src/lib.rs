@@ -24,6 +24,8 @@ pub const MAX_PAGE_BYTES: usize = 65_536;
 pub const MAX_TEXT_LENGTH: usize = 256;
 const DEFAULT_FONT: &[u8] = include_bytes!("../fonts/Aileron-Regular.otf");
 
+pub type DisplayEnvironment = (Vec<(String, Value)>, Value, f64, f64, f64, Option<String>);
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub label: String,
@@ -89,11 +91,15 @@ fn value_text_length(value: &Value) -> Option<usize> {
 
 fn format_general_float(value: f64) -> String {
     if value == 0.0 {
-        return if value.is_sign_negative() { "-0".into() } else { "0".into() };
+        return if value.is_sign_negative() {
+            "-0".into()
+        } else {
+            "0".into()
+        };
     }
 
     let exponent = value.abs().log10().floor() as i32;
-    if exponent < -4 || exponent >= 6 {
+    if !(-4..6).contains(&exponent) {
         let scientific = format!("{value:.5e}");
         let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
         let mantissa = trim_float_zeros(mantissa);
@@ -119,35 +125,63 @@ fn trim_float_zeros(text: &str) -> String {
 }
 
 /// Validate a version 1 page and retain only fields used by the renderer.
-pub fn validate_page(value: &Value, source_id: impl Into<String>, updated_at: f64) -> Result<Page, String> {
-    let object = value.as_object().ok_or("page must be a version 1 JSON object")?;
-    if number(object.get("version").ok_or("page must be a version 1 JSON object")?) != Some(1.0) {
+pub fn validate_page(
+    value: &Value,
+    source_id: impl Into<String>,
+    updated_at: f64,
+) -> Result<Page, String> {
+    let object = value
+        .as_object()
+        .ok_or("page must be a version 1 JSON object")?;
+    if number(
+        object
+            .get("version")
+            .ok_or("page must be a version 1 JSON object")?,
+    ) != Some(1.0)
+    {
         return Err("page must be a version 1 JSON object".into());
     }
-    let title = object.get("title").and_then(Value::as_str).ok_or("page title must be a non-empty string")?;
+    let title = object
+        .get("title")
+        .and_then(Value::as_str)
+        .ok_or("page title must be a non-empty string")?;
     if title.trim().is_empty() {
         return Err("page title must be a non-empty string".into());
     }
     if title.chars().count() > MAX_TEXT_LENGTH {
         return Err("page title is too long".into());
     }
-    let ttl = object.get("ttl").and_then(number).filter(|n| *n > 0.0).ok_or("page ttl must be a positive finite number")?;
-    let raw_items = object.get("items").and_then(Value::as_array).ok_or("page items must contain one to four entries")?;
+    let ttl = object
+        .get("ttl")
+        .and_then(number)
+        .filter(|n| *n > 0.0)
+        .ok_or("page ttl must be a positive finite number")?;
+    let raw_items = object
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or("page items must contain one to four entries")?;
     if !(1..=4).contains(&raw_items.len()) {
         return Err("page items must contain one to four entries".into());
     }
     let mut items = Vec::with_capacity(raw_items.len());
     for raw in raw_items {
         let item = raw.as_object().ok_or("each page item must be an object")?;
-        let label = item.get("label").and_then(Value::as_str).ok_or("each item label must be a non-empty string")?;
+        let label = item
+            .get("label")
+            .and_then(Value::as_str)
+            .ok_or("each item label must be a non-empty string")?;
         if label.trim().is_empty() {
             return Err("each item label must be a non-empty string".into());
         }
         if label.chars().count() > MAX_TEXT_LENGTH {
             return Err("item label is too long".into());
         }
-        let raw_value = item.get("value").ok_or("each item value must be a string or number")?;
-        if value_text_length(raw_value).is_none() || matches!(raw_value, Value::Number(_) if number(raw_value).is_none()) {
+        let raw_value = item
+            .get("value")
+            .ok_or("each item value must be a string or number")?;
+        if value_text_length(raw_value).is_none()
+            || matches!(raw_value, Value::Number(_) if number(raw_value).is_none())
+        {
             return Err("each item value must be a finite string or number".into());
         }
         if value_text_length(raw_value).unwrap_or(0) > MAX_TEXT_LENGTH {
@@ -156,7 +190,9 @@ pub fn validate_page(value: &Value, source_id: impl Into<String>, updated_at: f6
         let optional_text = |key: &str| -> Result<Option<String>, String> {
             match item.get(key) {
                 None => Ok(None),
-                Some(Value::String(text)) if text.chars().count() <= MAX_TEXT_LENGTH => Ok(Some(text.clone())),
+                Some(Value::String(text)) if text.chars().count() <= MAX_TEXT_LENGTH => {
+                    Ok(Some(text.clone()))
+                }
                 Some(Value::String(_)) => Err(format!("item {key} is too long")),
                 Some(_) => Err(format!("item {key} must be a string")),
             }
@@ -164,7 +200,9 @@ pub fn validate_page(value: &Value, source_id: impl Into<String>, updated_at: f6
         let bar = match item.get("bar") {
             None => None,
             Some(raw_bar) => {
-                let n = number(raw_bar).filter(|n| (0.0..=100.0).contains(n)).ok_or("item bar must be a number from 0 to 100")?;
+                let n = number(raw_bar)
+                    .filter(|n| (0.0..=100.0).contains(n))
+                    .ok_or("item bar must be a number from 0 to 100")?;
                 Some(n)
             }
         };
@@ -193,7 +231,10 @@ pub fn validate_page(value: &Value, source_id: impl Into<String>, updated_at: f6
         for raw in entries {
             let flow = raw.as_object().ok_or("each flow must be an object")?;
             let index = |key: &str| -> Result<usize, String> {
-                flow.get(key).and_then(Value::as_u64).map(|n| n as usize).filter(|n| *n <= 3)
+                flow.get(key)
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize)
+                    .filter(|n| *n <= 3)
                     .ok_or_else(|| format!("flow {key} must be an item index from 0 to 3"))
             };
             let from = index("from")?;
@@ -201,14 +242,23 @@ pub fn validate_page(value: &Value, source_id: impl Into<String>, updated_at: f6
             if from == to {
                 return Err("flow from and to must be different".into());
             }
-            let level = flow.get("level").and_then(number).filter(|n| (0.0..=100.0).contains(n))
+            let level = flow
+                .get("level")
+                .and_then(number)
+                .filter(|n| (0.0..=100.0).contains(n))
                 .ok_or("flow level must be a number from 0 to 100")?;
             flows.push(Flow { from, to, level });
         }
     }
     Ok(Page {
         source_id: source_id.into(),
-        data: PageData { title: title.into(), ttl, items, alert, flows },
+        data: PageData {
+            title: title.into(),
+            ttl,
+            items,
+            alert,
+            flows,
+        },
         updated_at,
     })
 }
@@ -218,7 +268,12 @@ pub fn read_page_file(path: &Path, now: Option<f64>) -> Option<Page> {
     if metadata.len() > MAX_PAGE_BYTES as u64 {
         return None;
     }
-    let updated_at = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
+    let updated_at = metadata
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs_f64();
     let bytes = fs::read(path).ok()?;
     if bytes.len() > MAX_PAGE_BYTES {
         return None;
@@ -231,7 +286,11 @@ pub fn read_page_file(path: &Path, now: Option<f64>) -> Option<Page> {
     Some(page)
 }
 
-pub fn parse_plugin_output(output: &[u8], source_id: &str, updated_at: f64) -> Result<Page, String> {
+pub fn parse_plugin_output(
+    output: &[u8],
+    source_id: &str,
+    updated_at: f64,
+) -> Result<Page, String> {
     if output.len() > MAX_PLUGIN_OUTPUT {
         return Err("plug-in output is too large".into());
     }
@@ -243,17 +302,29 @@ pub fn parse_plugin_output(output: &[u8], source_id: &str, updated_at: f64) -> R
 pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, String> {
     use std::os::unix::process::CommandExt;
     let mut child = Command::new("sh")
-        .arg("-c").arg(command)
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .process_group(0).spawn().map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().ok_or("plug-in stdout was not captured")?;
+        .arg("-c")
+        .arg(command)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("plug-in stdout was not captured")?;
     let reader: JoinHandle<std::io::Result<Vec<u8>>> = thread::spawn(move || {
         let mut limited = stdout.take((MAX_PLUGIN_OUTPUT + 1) as u64);
         let mut bytes = Vec::new();
         limited.read_to_end(&mut bytes)?;
         Ok(bytes)
     });
-    let timeout = if timeout.is_finite() && timeout > 0.0 { timeout } else { DEFAULT_PLUGIN_TIMEOUT };
+    let timeout = if timeout.is_finite() && timeout > 0.0 {
+        timeout
+    } else {
+        DEFAULT_PLUGIN_TIMEOUT
+    };
     let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.001));
     let mut status = None;
     loop {
@@ -262,21 +333,37 @@ pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, 
         }
         if let Some(child_status) = status.as_ref() {
             if reader.is_finished() {
-                let output = reader.join().map_err(|_| "plug-in output reader failed")?.map_err(|e| e.to_string())?;
+                let output = reader
+                    .join()
+                    .map_err(|_| "plug-in output reader failed")?
+                    .map_err(|e| e.to_string())?;
                 if output.len() > MAX_PLUGIN_OUTPUT {
                     return Err("plug-in output is too large".into());
                 }
                 if !child_status.success() {
-                    return Err(format!("plug-in {source_id} exited with status {child_status}"));
+                    return Err(format!(
+                        "plug-in {source_id} exited with status {child_status}"
+                    ));
                 }
-                return parse_plugin_output(&output, source_id, SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64());
+                return parse_plugin_output(
+                    &output,
+                    source_id,
+                    SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs_f64(),
+                );
             }
         }
         if Instant::now() >= deadline {
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
             let _ = child.wait();
             let _ = reader.join();
-            return Err(format!("plug-in {source_id} exceeded its {timeout:.3}s timeout"));
+            return Err(format!(
+                "plug-in {source_id} exceeded its {timeout:.3}s timeout"
+            ));
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -297,15 +384,27 @@ pub struct PluginPoller {
 impl PluginPoller {
     pub fn new(configuration: Vec<(String, Value)>) -> Self {
         let (tx, rx) = mpsc::channel();
-        let next_run = configuration.iter().map(|(key, _)| (key.clone(), 0.0)).collect();
-        Self { configuration, jobs: HashSet::new(), next_run, pages: HashMap::new(), tx, rx }
+        let next_run = configuration
+            .iter()
+            .map(|(key, _)| (key.clone(), 0.0))
+            .collect();
+        Self {
+            configuration,
+            jobs: HashSet::new(),
+            next_run,
+            pages: HashMap::new(),
+            tx,
+            rx,
+        }
     }
 
     pub fn poll(&mut self, now: f64) {
         while let Ok((name, result)) = self.rx.try_recv() {
             self.jobs.remove(&name);
             match result {
-                Ok(page) => { self.pages.insert(name, page); }
+                Ok(page) => {
+                    self.pages.insert(name, page);
+                }
                 Err(error) => eprintln!("cloudkey-display: plug-in {name} failed: {error}"),
             }
         }
@@ -314,8 +413,16 @@ impl PluginPoller {
                 continue;
             }
             let command = options.get("command").and_then(Value::as_str).unwrap_or("");
-            let timeout = options.get("timeout").and_then(number).filter(|n| *n > 0.0).unwrap_or(DEFAULT_PLUGIN_TIMEOUT);
-            let interval = options.get("interval").and_then(number).filter(|n| *n > 0.0).unwrap_or(10.0);
+            let timeout = options
+                .get("timeout")
+                .and_then(number)
+                .filter(|n| *n > 0.0)
+                .unwrap_or(DEFAULT_PLUGIN_TIMEOUT);
+            let interval = options
+                .get("interval")
+                .and_then(number)
+                .filter(|n| *n > 0.0)
+                .unwrap_or(10.0);
             self.next_run.insert(name.clone(), now + interval);
             if command.trim().is_empty() {
                 eprintln!("cloudkey-display: plug-in {name} has no command");
@@ -333,8 +440,12 @@ impl PluginPoller {
     }
 
     pub fn active_pages(&self, now: f64) -> Vec<Page> {
-        self.configuration.iter().filter_map(|(name, _)| self.pages.get(name))
-            .filter(|page| page.is_fresh(now)).cloned().collect()
+        self.configuration
+            .iter()
+            .filter_map(|(name, _)| self.pages.get(name))
+            .filter(|page| page.is_fresh(now))
+            .cloned()
+            .collect()
     }
 }
 
@@ -347,8 +458,12 @@ fn query_ip_json() -> Option<String> {
     use std::os::unix::process::CommandExt;
     let mut child = Command::new("ip")
         .args(["-j", "-4", "addr", "show", "scope", "global"])
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .process_group(0).spawn().ok()?;
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .ok()?;
     let stdout = child.stdout.take()?;
     let reader = thread::spawn(move || {
         let mut limited = stdout.take((MAX_PLUGIN_OUTPUT + 1) as u64);
@@ -358,17 +473,25 @@ fn query_ip_json() -> Option<String> {
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut status = None;
     loop {
-        if status.is_none() { status = child.try_wait().ok()?; }
+        if status.is_none() {
+            status = child.try_wait().ok()?;
+        }
         if let Some(result) = status.as_ref() {
             if reader.is_finished() {
-                if !result.success() { return None; }
+                if !result.success() {
+                    return None;
+                }
                 let bytes = reader.join().ok()?.ok()?;
-                if bytes.len() > MAX_PLUGIN_OUTPUT { return None; }
+                if bytes.len() > MAX_PLUGIN_OUTPUT {
+                    return None;
+                }
                 return Some(String::from_utf8_lossy(&bytes).into_owned());
             }
         }
         if Instant::now() >= deadline {
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL); }
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
             let _ = child.wait();
             let _ = reader.join();
             return None;
@@ -379,17 +502,25 @@ fn query_ip_json() -> Option<String> {
 
 pub fn ipv4_address_with_override(ip_json: Option<&str>, override_value: &str) -> String {
     let trimmed = override_value.trim();
-    if !trimmed.is_empty() { return trimmed.into(); }
-    let json = ip_json.map(str::to_owned).or_else(query_ip_json).unwrap_or_default();
+    if !trimmed.is_empty() {
+        return trimmed.into();
+    }
+    let json = ip_json
+        .map(str::to_owned)
+        .or_else(query_ip_json)
+        .unwrap_or_default();
     let mut addresses: Vec<(String, u64)> = Vec::new();
     if let Ok(Value::Array(interfaces)) = serde_json::from_str::<Value>(&json) {
         for interface in interfaces {
-            if interface.get("ifname").and_then(Value::as_str) == Some("lo") { continue; }
+            if interface.get("ifname").and_then(Value::as_str) == Some("lo") {
+                continue;
+            }
             if let Some(infos) = interface.get("addr_info").and_then(Value::as_array) {
                 for info in infos {
                     if info.get("family").and_then(Value::as_str) == Some("inet") {
                         if let Some(address) = info.get("local").and_then(Value::as_str) {
-                            let prefix = info.get("prefixlen").and_then(Value::as_u64).unwrap_or(32);
+                            let prefix =
+                                info.get("prefixlen").and_then(Value::as_u64).unwrap_or(32);
                             addresses.push((address.into(), prefix));
                         }
                     }
@@ -397,23 +528,40 @@ pub fn ipv4_address_with_override(ip_json: Option<&str>, override_value: &str) -
             }
         }
     }
-    if let Some((address, _)) = addresses.iter().find(|(_, prefix)| *prefix < 32) { return address.clone(); }
-    if let Some((address, _)) = addresses.first() { return address.clone(); }
+    if let Some((address, _)) = addresses.iter().find(|(_, prefix)| *prefix < 32) {
+        return address.clone();
+    }
+    if let Some((address, _)) = addresses.first() {
+        return address.clone();
+    }
     ioctl_ipv4_address()
 }
 
 fn ioctl_ipv4_address() -> String {
-    let Ok(contents) = fs::read_to_string("/proc/net/dev") else { return "no address".into(); };
-    let mut names: Vec<String> = contents.lines().skip(2)
+    let Ok(contents) = fs::read_to_string("/proc/net/dev") else {
+        return "no address".into();
+    };
+    let mut names: Vec<String> = contents
+        .lines()
+        .skip(2)
         .filter_map(|line| line.split_once(':').map(|(name, _)| name.trim().to_owned()))
-        .filter(|name| name != "lo").collect();
+        .filter(|name| name != "lo")
+        .collect();
     names.sort();
     let fd = unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0) };
-    if fd < 0 { return "no address".into(); }
+    if fd < 0 {
+        return "no address".into();
+    }
     for name in names {
         let mut request = [0u8; 40];
-        for (slot, byte) in request.iter_mut().take(15).zip(name.as_bytes().iter().copied()) {
-            if byte == 0 { break; }
+        for (slot, byte) in request
+            .iter_mut()
+            .take(15)
+            .zip(name.as_bytes().iter().copied())
+        {
+            if byte == 0 {
+                break;
+            }
             *slot = byte;
         }
         let result = unsafe { libc::ioctl(fd, 0x8915, request.as_mut_ptr()) };
@@ -421,12 +569,16 @@ fn ioctl_ipv4_address() -> String {
             let bytes: [u8; 4] = request[20..24].try_into().unwrap_or([0; 4]);
             let address = Ipv4Addr::from(bytes);
             if !address.is_loopback() {
-                unsafe { libc::close(fd); }
+                unsafe {
+                    libc::close(fd);
+                }
                 return address.to_string();
             }
         }
     }
-    unsafe { libc::close(fd); }
+    unsafe {
+        libc::close(fd);
+    }
     "no address".into()
 }
 
@@ -439,16 +591,36 @@ pub fn system_page(
     temperature: Option<&str>,
 ) -> Page {
     let hostname = hostname.map(str::to_owned).unwrap_or_else(system_hostname);
-    let address = address.map(str::to_owned).unwrap_or_else(|| ipv4_address(None));
+    let address = address
+        .map(str::to_owned)
+        .unwrap_or_else(|| ipv4_address(None));
     let uptime = uptime.map(str::to_owned).unwrap_or_else(|| {
-        fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
-            .map(|seconds| format!("{}d {:02}:{:02}", (seconds / 86400.0) as u64, (seconds as u64 % 86400) / 3600, (seconds as u64 % 3600) / 60))
+        fs::read_to_string("/proc/uptime")
+            .ok()
+            .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok())
+            .map(|seconds| {
+                format!(
+                    "{}d {:02}:{:02}",
+                    (seconds / 86400.0) as u64,
+                    (seconds as u64 % 86400) / 3600,
+                    (seconds as u64 % 3600) / 60
+                )
+            })
             .unwrap_or_else(|| "unknown".into())
     });
-    let load = load.map(str::to_owned).unwrap_or_else(|| fs::read_to_string("/proc/loadavg")
-        .ok().and_then(|s| s.split_whitespace().next().map(str::to_owned)).unwrap_or_else(|| "unknown".into()));
-    let temperature = temperature.map(str::to_owned).unwrap_or_else(|| fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
-        .ok().and_then(|s| s.trim().parse::<f64>().ok()).map(|value| format!("{:.1}", value / 1000.0)).unwrap_or_else(|| "unknown".into()));
+    let load = load.map(str::to_owned).unwrap_or_else(|| {
+        fs::read_to_string("/proc/loadavg")
+            .ok()
+            .and_then(|s| s.split_whitespace().next().map(str::to_owned))
+            .unwrap_or_else(|| "unknown".into())
+    });
+    let temperature = temperature.map(str::to_owned).unwrap_or_else(|| {
+        fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
+            .ok()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .map(|value| format!("{:.1}", value / 1000.0))
+            .unwrap_or_else(|| "unknown".into())
+    });
     let raw = serde_json::json!({
         "version":1, "title":hostname, "ttl":5,
         "items":[
@@ -463,9 +635,18 @@ pub fn system_page(
 
 fn system_hostname() -> String {
     let mut bytes = [0 as libc::c_char; 256];
-    if unsafe { libc::gethostname(bytes.as_mut_ptr(), bytes.len()) } != 0 { return "System".into(); }
-    let text = unsafe { std::ffi::CStr::from_ptr(bytes.as_ptr()) }.to_string_lossy().trim().to_owned();
-    if text.is_empty() { "System".into() } else { text }
+    if unsafe { libc::gethostname(bytes.as_mut_ptr(), bytes.len()) } != 0 {
+        return "System".into();
+    }
+    let text = unsafe { std::ffi::CStr::from_ptr(bytes.as_ptr()) }
+        .to_string_lossy()
+        .trim()
+        .to_owned();
+    if text.is_empty() {
+        "System".into()
+    } else {
+        text
+    }
 }
 
 pub fn extra_item(line: &str) -> (String, String) {
@@ -478,33 +659,64 @@ pub fn extra_item(line: &str) -> (String, String) {
     let mut words = text.splitn(2, char::is_whitespace);
     let first = words.next().unwrap_or("");
     if let Some(rest) = words.next() {
-        if !rest.trim().is_empty() { return (first.into(), rest.trim().into()); }
+        if !rest.trim().is_empty() {
+            return (first.into(), rest.trim().into());
+        }
     }
     ("Info".into(), text)
 }
 
 pub fn extra_page(path: &Path, now: f64) -> Option<Page> {
     let text = fs::read_to_string(path).ok()?;
-    let items: Vec<Value> = text.lines().take(3).filter(|line| !line.trim().is_empty()).map(|line| {
-        let (label, value) = extra_item(line);
-        serde_json::json!({"label":label,"value":value})
-    }).collect();
-    if items.is_empty() { return None; }
+    let items: Vec<Value> = text
+        .lines()
+        .take(3)
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let (label, value) = extra_item(line);
+            serde_json::json!({"label":label,"value":value})
+        })
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
     let raw = serde_json::json!({"version":1,"title":"Extra","ttl":5,"items":items});
     validate_page(&raw, "extra", now).ok()
 }
 
-pub fn collect_pages(now: f64, page_dir: &Path, plugin_pages: &[Page], extra_file: &Path) -> Vec<Page> {
+pub fn collect_pages(
+    now: f64,
+    page_dir: &Path,
+    plugin_pages: &[Page],
+    extra_file: &Path,
+) -> Vec<Page> {
     let mut pages = vec![system_page(now, None, None, None, None, None)];
-    if let Some(extra) = extra_page(extra_file, now) { pages.push(extra); }
-    pages.extend(plugin_pages.iter().filter(|page| page.is_fresh(now)).cloned());
-    if let Ok(entries) = fs::read_dir(page_dir) {
-        let mut files: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path())
-            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json")).collect();
-        files.sort();
-        pages.extend(files.iter().filter_map(|path| read_page_file(path, Some(now))));
+    if let Some(extra) = extra_page(extra_file, now) {
+        pages.push(extra);
     }
-    pages.into_iter().filter(|page| page.is_fresh(now)).collect()
+    pages.extend(
+        plugin_pages
+            .iter()
+            .filter(|page| page.is_fresh(now))
+            .cloned(),
+    );
+    if let Ok(entries) = fs::read_dir(page_dir) {
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
+            .collect();
+        files.sort();
+        pages.extend(
+            files
+                .iter()
+                .filter_map(|path| read_page_file(path, Some(now))),
+        );
+    }
+    pages
+        .into_iter()
+        .filter(|page| page.is_fresh(now))
+        .collect()
 }
 
 pub struct Renderer {
@@ -522,7 +734,9 @@ impl Renderer {
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        Font::from_bytes(bytes, FontSettings::default()).map(|font| Self { font }).map_err(|e| format!("cannot load font: {e:?}"))
+        Font::from_bytes(bytes, FontSettings::default())
+            .map(|font| Self { font })
+            .map_err(|e| format!("cannot load font: {e:?}"))
     }
 
     pub fn render(&self, page: &Page, time_seconds: f64) -> Vec<u8> {
@@ -552,18 +766,44 @@ impl Renderer {
                 }
             }
         }
-        let title = fit_text(&self.font, 10.0, &safe_text(&data.title), title_width as usize);
+        let title = fit_text(
+            &self.font,
+            10.0,
+            &safe_text(&data.title),
+            title_width as usize,
+        );
         self.text(p, 10.0, 4, 1, &title, 255);
         match count {
             1 => {
                 let item = &data.items[0];
-                self.text(p, 9.0, 4, 13, &fit_text(&self.font, 9.0, &safe_text(&item.label), 112), 200);
+                self.text(
+                    p,
+                    9.0,
+                    4,
+                    13,
+                    &fit_text(&self.font, 9.0, &safe_text(&item.label), 112),
+                    200,
+                );
                 let icon_box = (137, 15, 157, 35);
                 draw_icon(p, item.icon.as_deref(), icon_box, item.bar);
-                let available = if item.icon.as_deref().is_some_and(|icon| !icon.is_empty()) { 128 } else { WIDTH - 8 };
+                let available = if item.icon.as_deref().is_some_and(|icon| !icon.is_empty()) {
+                    128
+                } else {
+                    WIDTH - 8
+                };
                 let value = value_text(item);
-                let size = (12..=26).rev().find(|size| text_width(&self.font, *size as f32, &value) <= available as f32).unwrap_or(11);
-                self.text(p, size as f32, 4, 25, &fit_text(&self.font, size as f32, &value, available), 255);
+                let size = (12..=26)
+                    .rev()
+                    .find(|size| text_width(&self.font, *size as f32, &value) <= available as f32)
+                    .unwrap_or(11);
+                self.text(
+                    p,
+                    size as f32,
+                    4,
+                    25,
+                    &fit_text(&self.font, size as f32, &value, available),
+                    255,
+                );
                 draw_bar(p, item.bar, (4, 53, 155, 58));
             }
             2 => {
@@ -572,9 +812,23 @@ impl Renderer {
                 for (index, item) in data.items.iter().enumerate() {
                     let x = index as i32 * cell as i32 + 4;
                     draw_icon(p, item.icon.as_deref(), (x + 55, 17, x + 72, 34), item.bar);
-                    self.text(p, 9.0, x, 14, &fit_text(&self.font, 9.0, &safe_text(&item.label), 65), 200);
+                    self.text(
+                        p,
+                        9.0,
+                        x,
+                        14,
+                        &fit_text(&self.font, 9.0, &safe_text(&item.label), 65),
+                        200,
+                    );
                     let value = value_text(item);
-                    self.text(p, shared as f32, x, 29, &fit_text(&self.font, shared as f32, &value, cell - 10), 255);
+                    self.text(
+                        p,
+                        shared as f32,
+                        x,
+                        29,
+                        &fit_text(&self.font, shared as f32, &value, cell - 10),
+                        255,
+                    );
                     draw_bar(p, item.bar, (x, 52, x + cell as i32 - 8, 58));
                 }
             }
@@ -586,13 +840,46 @@ impl Renderer {
                     let row = index / 2;
                     let x = column as i32 * cell as i32 + 4;
                     let y = 12 + row as i32 * cell_height as i32;
-                    draw_icon(p, item.icon.as_deref(), (x + 60, y + 1, x + 74, y + 13), item.bar);
-                    self.text(p, 8.0, x, y, &fit_text(&self.font, 8.0, &safe_text(&item.label), 55), 200);
+                    draw_icon(
+                        p,
+                        item.icon.as_deref(),
+                        (x + 60, y + 1, x + 74, y + 13),
+                        item.bar,
+                    );
+                    self.text(
+                        p,
+                        8.0,
+                        x,
+                        y,
+                        &fit_text(&self.font, 8.0, &safe_text(&item.label), 55),
+                        200,
+                    );
                     let value = value_text(item);
                     let largest = if item.bar.is_some() { 10 } else { 12 };
-                    let size = (8..=largest).rev().find(|size| text_width(&self.font, *size as f32, &value) <= (cell - 15) as f32).unwrap_or(8);
-                    self.text(p, size as f32, x, y + 9, &fit_text(&self.font, size as f32, &value, cell - 15), 255);
-                    draw_bar(p, item.bar, (x, y + cell_height as i32 - 3, x + cell as i32 - 8, y + cell_height as i32 - 1));
+                    let size = (8..=largest)
+                        .rev()
+                        .find(|size| {
+                            text_width(&self.font, *size as f32, &value) <= (cell - 15) as f32
+                        })
+                        .unwrap_or(8);
+                    self.text(
+                        p,
+                        size as f32,
+                        x,
+                        y + 8,
+                        &fit_text(&self.font, size as f32, &value, cell - 15),
+                        255,
+                    );
+                    draw_bar(
+                        p,
+                        item.bar,
+                        (
+                            x,
+                            y + cell_height as i32 - 3,
+                            x + cell as i32 - 8,
+                            y + cell_height as i32 - 1,
+                        ),
+                    );
                 }
             }
         }
@@ -605,7 +892,9 @@ impl Renderer {
             let dx = (end.0 - start.0) as f64;
             let dy = (end.1 - start.1) as f64;
             let length = (dx * dx + dy * dy).sqrt();
-            if length < 1.0 { continue; }
+            if length < 1.0 {
+                continue;
+            }
             let speed = 8.0 + (flow.level - 1.0).max(0.0) * (32.0 / 99.0);
             let phase = (time_seconds.max(0.0) * speed).rem_euclid(8.0);
             let mut distance = phase;
@@ -626,7 +915,14 @@ impl Renderer {
             };
             draw_icon(p, item.icon.as_deref(), icon_box, item.bar);
             let value = value_text(item);
-            self.text(p, 11.0, text_x, text_y, &fit_text(&self.font, 11.0, &value, max_width), 255);
+            self.text(
+                p,
+                11.0,
+                text_x,
+                text_y,
+                &fit_text(&self.font, 11.0, &value, max_width),
+                255,
+            );
         }
     }
 
@@ -640,21 +936,29 @@ fn value_text(item: &Item) -> String {
         Value::String(text) => text.clone(),
         Value::Number(number) => {
             if number.is_f64() {
-                number.as_f64().map(format_general_float).unwrap_or_else(|| number.to_string())
+                number
+                    .as_f64()
+                    .map(format_general_float)
+                    .unwrap_or_else(|| number.to_string())
             } else {
                 number.to_string()
             }
         }
         _ => String::new(),
     };
-    let raw = item.unit.as_ref().filter(|unit| !unit.is_empty()).map(|unit| format!("{raw} {unit}")).unwrap_or(raw);
+    let raw = item
+        .unit
+        .as_ref()
+        .filter(|unit| !unit.is_empty())
+        .map(|unit| format!("{raw} {unit}"))
+        .unwrap_or(raw);
     safe_text(&raw)
 }
 
 fn shared_two_item_size(font: &Font, items: &[Item]) -> u8 {
     let mut shared = 16u8;
     for item in items {
-        for size in (10..=shared).rev() {
+        for size in (9..=shared).rev() {
             shared = size;
             if text_width(font, size as f32, &value_text(item)) <= (WIDTH / 2 - 10) as f32 {
                 break;
@@ -665,28 +969,41 @@ fn shared_two_item_size(font: &Font, items: &[Item]) -> u8 {
 }
 
 fn safe_text(text: &str) -> String {
-    text.chars().map(|ch| if (' '..='~').contains(&ch) { ch } else { '?' }).collect()
+    text.chars()
+        .map(|ch| if (' '..='~').contains(&ch) { ch } else { '?' })
+        .collect()
 }
 
 fn text_width(font: &Font, size: f32, text: &str) -> f32 {
-    text.chars().map(|ch| font.metrics(ch, size).advance_width).sum()
+    text.chars()
+        .map(|ch| font.metrics(ch, size).advance_width)
+        .sum()
 }
 
 fn fit_text(font: &Font, size: f32, text: &str, max_width: usize) -> String {
-    if max_width == 0 { return String::new(); }
-    if text_width(font, size, text) <= max_width as f32 { return text.into(); }
+    if max_width == 0 {
+        return String::new();
+    }
+    if text_width(font, size, text) <= max_width as f32 {
+        return text.into();
+    }
     let mut chars: Vec<char> = text.chars().collect();
     while !chars.is_empty() {
         let mut candidate: String = chars.iter().collect();
         candidate.push_str("...");
-        if text_width(font, size, &candidate) <= max_width as f32 { return candidate; }
+        if text_width(font, size, &candidate) <= max_width as f32 {
+            return candidate;
+        }
         chars.pop();
     }
     String::new()
 }
 
 fn draw_text(p: &mut [u8], font: &Font, size: f32, x: i32, y: i32, text: &str, color: u8) {
-    let ascent = font.horizontal_line_metrics(size).map(|m| m.ascent).unwrap_or(size * 0.8);
+    let ascent = font
+        .horizontal_line_metrics(size)
+        .map(|m| m.ascent)
+        .unwrap_or(size * 0.8);
     let baseline = y as f32 + ascent;
     let mut cursor = x as f32;
     for ch in text.chars() {
@@ -723,17 +1040,34 @@ fn draw_line(p: &mut [u8], mut x0: i32, mut y0: i32, x1: i32, y1: i32, color: u8
     let sy = if y0 < y1 { 1 } else { -1 };
     let mut error = dx + dy;
     loop {
-        fill_rect(p, x0 - width / 2, y0 - width / 2, x0 + width / 2, y0 + width / 2, color);
-        if x0 == x1 && y0 == y1 { break; }
+        fill_rect(
+            p,
+            x0 - width / 2,
+            y0 - width / 2,
+            x0 + width / 2,
+            y0 + width / 2,
+            color,
+        );
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
         let twice = 2 * error;
-        if twice >= dy { error += dy; x0 += sx; }
-        if twice <= dx { error += dx; y0 += sy; }
+        if twice >= dy {
+            error += dy;
+            x0 += sx;
+        }
+        if twice <= dx {
+            error += dx;
+            y0 += sy;
+        }
     }
 }
 
 fn fill_rect(p: &mut [u8], x0: i32, y0: i32, x1: i32, y1: i32, color: u8) {
     for y in y0.min(y1)..=y0.max(y1) {
-        for x in x0.min(x1)..=x0.max(x1) { put_pixel(p, x, y, color); }
+        for x in x0.min(x1)..=x0.max(x1) {
+            put_pixel(p, x, y, color);
+        }
     }
 }
 
@@ -754,7 +1088,9 @@ fn draw_ellipse(p: &mut [u8], x0: i32, y0: i32, x1: i32, y1: i32, color: u8, fil
             let dx = (x as f64 - cx) / rx;
             let dy = (y as f64 - cy) / ry;
             let radius = dx * dx + dy * dy;
-            if (fill && radius <= 1.0) || (!fill && (0.75..=1.3).contains(&radius)) { put_pixel(p, x, y, color); }
+            if (fill && radius <= 1.0) || (!fill && (0.75..=1.3).contains(&radius)) {
+                put_pixel(p, x, y, color);
+            }
         }
     }
 }
@@ -765,18 +1101,34 @@ fn rounded_outline(p: &mut [u8], x0: i32, y0: i32, x1: i32, y1: i32, radius: i32
     draw_line(p, x1, y0 + r, x1, y1 - r, color, 1);
     draw_line(p, x1 - r, y1, x0 + r, y1, color, 1);
     draw_line(p, x0, y1 - r, x0, y0 + r, color, 1);
-    for (cx, cy, start, end) in [(x0 + r, y0 + r, 180.0, 270.0), (x1 - r, y0 + r, 270.0, 360.0),
-        (x1 - r, y1 - r, 0.0, 90.0), (x0 + r, y1 - r, 90.0, 180.0)] {
+    for (cx, cy, start, end) in [
+        (x0 + r, y0 + r, 180.0, 270.0),
+        (x1 - r, y0 + r, 270.0, 360.0),
+        (x1 - r, y1 - r, 0.0, 90.0),
+        (x0 + r, y1 - r, 90.0, 180.0),
+    ] {
         let steps = 8;
         for i in 0..=steps {
             let angle = (start + (end - start) * i as f64 / steps as f64).to_radians();
-            put_pixel(p, cx + (r as f64 * angle.cos()).round() as i32, cy + (r as f64 * angle.sin()).round() as i32, color);
+            put_pixel(
+                p,
+                cx + (r as f64 * angle.cos()).round() as i32,
+                cy + (r as f64 * angle.sin()).round() as i32,
+                color,
+            );
         }
     }
 }
 
 fn draw_icon(p: &mut [u8], name: Option<&str>, b: (i32, i32, i32, i32), bar: Option<f64>) {
-    let Some(name) = name.filter(|name| matches!(*name, "sun" | "house" | "battery" | "grid" | "pylon" | "thermometer" | "network" | "clock")) else { return; };
+    let Some(name) = name.filter(|name| {
+        matches!(
+            *name,
+            "sun" | "house" | "battery" | "grid" | "pylon" | "thermometer" | "network" | "clock"
+        )
+    }) else {
+        return;
+    };
     let (x0, y0, x1, y1) = b;
     let width = (x1 - x0).max(1);
     let height = (y1 - y0).max(1);
@@ -785,15 +1137,38 @@ fn draw_icon(p: &mut [u8], name: Option<&str>, b: (i32, i32, i32, i32), bar: Opt
     let radius = 2.max(width.min(height) / 4);
     match name {
         "sun" => {
-            draw_ellipse(p, cx - radius, cy - radius, cx + radius, cy + radius, 255, false);
-            for (dx, dy) in [(0,-1),(1,-1),(1,0),(1,1),(0,1),(-1,1),(-1,0),(-1,-1)] {
+            draw_ellipse(
+                p,
+                cx - radius,
+                cy - radius,
+                cx + radius,
+                cy + radius,
+                255,
+                false,
+            );
+            for (dx, dy) in [
+                (0, -1),
+                (1, -1),
+                (1, 0),
+                (1, 1),
+                (0, 1),
+                (-1, 1),
+                (-1, 0),
+                (-1, -1),
+            ] {
                 let start = (cx + dx * (radius + 2), cy + dy * (radius + 2));
-                let end = (cx + dx * (radius + 4).max(width / 2), cy + dy * (radius + 4).max(height / 2));
+                let end = (
+                    cx + dx * (radius + 4).max(width / 2),
+                    cy + dy * (radius + 4).max(height / 2),
+                );
                 draw_line(p, start.0, start.1, end.0, end.1, 255, 1);
             }
         }
         "house" => {
-            let left = x0 + 1; let right = x1 - 1; let top = y0 + height / 2; let bottom = y1 - 1;
+            let left = x0 + 1;
+            let right = x1 - 1;
+            let top = y0 + height / 2;
+            let bottom = y1 - 1;
             draw_line(p, left, top, cx, y0 + 1, 255, 1);
             draw_line(p, cx, y0 + 1, right, top, 255, 1);
             draw_line(p, right, top, right, bottom, 255, 1);
@@ -802,15 +1177,21 @@ fn draw_icon(p: &mut [u8], name: Option<&str>, b: (i32, i32, i32, i32), bar: Opt
             outline_rect(p, cx - 2, bottom - 5, cx + 2, bottom, 255);
         }
         "battery" => {
-            let left = x0 + 1; let top = y0 + 2; let right = x1 - 3; let bottom = y1 - 2;
+            let left = x0 + 1;
+            let top = y0 + 2;
+            let right = x1 - 3;
+            let bottom = y1 - 2;
             outline_rect(p, left, top, right, bottom, 255);
             fill_rect(p, right + 1, cy - 2, x1 - 1, cy + 2, 255);
             let level = bar.unwrap_or(50.0).clamp(0.0, 100.0);
             let fill_width = (level / 100.0 * (right - left - 2).max(0) as f64) as i32;
-            if fill_width > 0 { fill_rect(p, left + 2, top + 2, left + 1 + fill_width, bottom - 2, 255); }
+            if fill_width > 0 {
+                fill_rect(p, left + 2, top + 2, left + 1 + fill_width, bottom - 2, 255);
+            }
         }
         "grid" | "pylon" => {
-            let top = y0 + 1; let bottom = y1 - 1;
+            let top = y0 + 1;
+            let bottom = y1 - 1;
             draw_line(p, cx, top, cx, bottom, 255, 1);
             for offset in [height / 3, height / 2] {
                 let y = y0 + offset;
@@ -831,7 +1212,9 @@ fn draw_icon(p: &mut [u8], name: Option<&str>, b: (i32, i32, i32, i32), bar: Opt
             let nodes = [(x0 + 3, cy), (x1 - 3, y0 + 3), (x1 - 3, y1 - 3)];
             draw_line(p, nodes[0].0, nodes[0].1, nodes[1].0, nodes[1].1, 255, 1);
             draw_line(p, nodes[0].0, nodes[0].1, nodes[2].0, nodes[2].1, 255, 1);
-            for (x, y) in nodes { draw_ellipse(p, x - 2, y - 2, x + 2, y + 2, 255, true); }
+            for (x, y) in nodes {
+                draw_ellipse(p, x - 2, y - 2, x + 2, y + 2, 255, true);
+            }
         }
         "clock" => {
             draw_ellipse(p, x0 + 1, y0 + 1, x1 - 1, y1 - 1, 255, false);
@@ -843,11 +1226,15 @@ fn draw_icon(p: &mut [u8], name: Option<&str>, b: (i32, i32, i32, i32), bar: Opt
 }
 
 fn draw_bar(p: &mut [u8], bar: Option<f64>, b: (i32, i32, i32, i32)) {
-    let Some(bar) = bar else { return; };
+    let Some(bar) = bar else {
+        return;
+    };
     let (x0, y0, x1, y1) = b;
     outline_rect(p, x0, y0, x1, y1, 180);
     let fill_right = x0 + 1 + ((x1 - x0 - 1) as f64 * bar / 100.0) as i32;
-    if fill_right > x0 + 1 { fill_rect(p, x0 + 1, y0 + 1, (x1 - 1).min(fill_right), y1 - 1, 255); }
+    if fill_right > x0 + 1 {
+        fill_rect(p, x0 + 1, y0 + 1, (x1 - 1).min(fill_right), y1 - 1, 255);
+    }
 }
 
 pub fn flow_lane(from: usize, to: usize) -> ((i32, i32), (i32, i32)) {
@@ -869,38 +1256,108 @@ pub fn flow_text_box(index: usize) -> (i32, i32, i32, i32) {
     }
 }
 
-pub fn night_factor(hour: u32, minute: u32, start: &str, end: &str, day: f64, night: f64, blank: bool) -> Result<f64, String> {
+pub fn night_factor(
+    hour: u32,
+    minute: u32,
+    start: &str,
+    end: &str,
+    day: f64,
+    night: f64,
+    blank: bool,
+) -> Result<f64, String> {
     let parse = |value: &str| -> Result<u32, String> {
-        let (h, m) = value.split_once(':').ok_or_else(|| format!("invalid local time {value:?}; expected HH:MM"))?;
-        if h.len() != 2 || m.len() != 2 { return Err(format!("invalid local time {value:?}; expected HH:MM")); }
-        let h = h.parse::<u32>().map_err(|_| format!("invalid local time {value:?}; expected HH:MM"))?;
-        let m = m.parse::<u32>().map_err(|_| format!("invalid local time {value:?}; expected HH:MM"))?;
-        if h > 23 || m > 59 { return Err(format!("invalid local time {value:?}; expected HH:MM")); }
+        let (h, m) = value
+            .split_once(':')
+            .ok_or_else(|| format!("invalid local time {value:?}; expected HH:MM"))?;
+        if h.len() != 2 || m.len() != 2 {
+            return Err(format!("invalid local time {value:?}; expected HH:MM"));
+        }
+        let h = h
+            .parse::<u32>()
+            .map_err(|_| format!("invalid local time {value:?}; expected HH:MM"))?;
+        let m = m
+            .parse::<u32>()
+            .map_err(|_| format!("invalid local time {value:?}; expected HH:MM"))?;
+        if h > 23 || m > 59 {
+            return Err(format!("invalid local time {value:?}; expected HH:MM"));
+        }
         Ok(h * 60 + m)
     };
-    let start = parse(start)?; let end = parse(end)?; let current = hour * 60 + minute;
-    let is_night = if start == end { false } else if start < end { start <= current && current < end } else { current >= start || current < end };
-    Ok(if is_night { if blank { 0.0 } else { night.clamp(0.0, 1.0) } } else { day.clamp(0.0, 1.0) })
+    let start = parse(start)?;
+    let end = parse(end)?;
+    let current = hour * 60 + minute;
+    let is_night = if start == end {
+        false
+    } else if start < end {
+        start <= current && current < end
+    } else {
+        current >= start || current < end
+    };
+    Ok(if is_night {
+        if blank {
+            0.0
+        } else {
+            night.clamp(0.0, 1.0)
+        }
+    } else {
+        day.clamp(0.0, 1.0)
+    })
 }
 
-pub fn local_night_factor(now: f64, start: &str, end: &str, day: f64, night: f64, blank: bool) -> Result<f64, String> {
+pub fn local_night_factor(
+    now: f64,
+    start: &str,
+    end: &str,
+    day: f64,
+    night: f64,
+    blank: bool,
+) -> Result<f64, String> {
     let timestamp = now as libc::time_t;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     if unsafe { libc::localtime_r(&timestamp, local.as_mut_ptr()) }.is_null() {
         return Err("cannot read local time".into());
     }
     let local = unsafe { local.assume_init() };
-    night_factor(local.tm_hour as u32, local.tm_min as u32, start, end, day, night, blank)
+    night_factor(
+        local.tm_hour as u32,
+        local.tm_min as u32,
+        start,
+        end,
+        day,
+        night,
+        blank,
+    )
 }
 
 const BURN_IN_PATH: &[(i32, i32)] = &[
-    (0,0),(1,0),(2,0),(2,1),(2,2),(1,2),(0,2),(-1,2),(-2,2),(-2,1),(-2,0),(-2,-1),
-    (-2,-2),(-1,-2),(0,-2),(1,-2),(2,-2),(1,-1),(0,-1),(-1,-1),(-1,0),
+    (0, 0),
+    (1, 0),
+    (2, 0),
+    (2, 1),
+    (2, 2),
+    (1, 2),
+    (0, 2),
+    (-1, 2),
+    (-2, 2),
+    (-2, 1),
+    (-2, 0),
+    (-2, -1),
+    (-2, -2),
+    (-1, -2),
+    (0, -2),
+    (1, -2),
+    (2, -2),
+    (1, -1),
+    (0, -1),
+    (-1, -1),
+    (-1, 0),
 ];
 
 pub fn apply_brightness(pixels: &mut [u8], factor: f64) {
     let factor = factor.clamp(0.0, 1.0);
-    for value in pixels { *value = (*value as f64 * factor + 0.5) as u8; }
+    for value in pixels {
+        *value = (*value as f64 * factor + 0.5) as u8;
+    }
 }
 
 pub fn move_for_burn_in(pixels: &mut [u8], now: f64, step_seconds: u64) {
@@ -908,7 +1365,12 @@ pub fn move_for_burn_in(pixels: &mut [u8], now: f64, step_seconds: u64) {
     move_for_burn_in_with_scratch(pixels, &mut scratch, now, step_seconds);
 }
 
-pub fn move_for_burn_in_with_scratch(pixels: &mut [u8], scratch: &mut [u8], now: f64, step_seconds: u64) {
+pub fn move_for_burn_in_with_scratch(
+    pixels: &mut [u8],
+    scratch: &mut [u8],
+    now: f64,
+    step_seconds: u64,
+) {
     assert_eq!(pixels.len(), scratch.len());
     let step = step_seconds.max(1);
     let index = ((now.max(0.0) as u64 / step) as usize) % BURN_IN_PATH.len();
@@ -917,58 +1379,100 @@ pub fn move_for_burn_in_with_scratch(pixels: &mut [u8], scratch: &mut [u8], now:
     pixels.fill(0);
     for y in 0..HEIGHT as i32 {
         for x in 0..WIDTH as i32 {
-            let sx = x - dx; let sy = y - dy;
+            let sx = x - dx;
+            let sy = y - dy;
             if (0..WIDTH as i32).contains(&sx) && (0..HEIGHT as i32).contains(&sy) {
-                pixels[y as usize * WIDTH + x as usize] = scratch[sy as usize * WIDTH + sx as usize];
+                pixels[y as usize * WIDTH + x as usize] =
+                    scratch[sy as usize * WIDTH + sx as usize];
             }
         }
     }
 }
 
 pub fn read_framebuffer_mode(sysfs: &Path) -> Result<FramebufferMode, String> {
-    let read = |name: &str| -> Result<String, String> { fs::read_to_string(sysfs.join(name)).map(|s| s.trim().to_owned()).map_err(|e| e.to_string()) };
-    let bits = read("bits_per_pixel")?.parse::<u32>().map_err(|e| e.to_string())?;
+    let read = |name: &str| -> Result<String, String> {
+        fs::read_to_string(sysfs.join(name))
+            .map(|s| s.trim().to_owned())
+            .map_err(|e| e.to_string())
+    };
+    let bits = read("bits_per_pixel")?
+        .parse::<u32>()
+        .map_err(|e| e.to_string())?;
     let dimensions = read("virtual_size")?;
-    let (width, height) = dimensions.split_once(',').ok_or("invalid framebuffer dimensions")?;
+    let (width, height) = dimensions
+        .split_once(',')
+        .ok_or("invalid framebuffer dimensions")?;
     let width = width.parse::<usize>().map_err(|e| e.to_string())?;
     let height = height.parse::<usize>().map_err(|e| e.to_string())?;
-    if !matches!(bits, 16 | 32) { return Err(format!("unsupported framebuffer depth: {bits} bpp")); }
-    let minimum = width.checked_mul((bits / 8) as usize).ok_or("invalid framebuffer stride")?;
+    if !matches!(bits, 16 | 32) {
+        return Err(format!("unsupported framebuffer depth: {bits} bpp"));
+    }
+    let minimum = width
+        .checked_mul((bits / 8) as usize)
+        .ok_or("invalid framebuffer stride")?;
     let stride = match fs::read_to_string(sysfs.join("stride")) {
         Ok(text) => text.trim().parse::<usize>().map_err(|e| e.to_string())?,
         Err(_) => minimum,
     };
-    if width < 1 || height < 1 || stride < minimum { return Err("invalid framebuffer dimensions or stride".into()); }
-    Ok(FramebufferMode { width, height, bits_per_pixel: bits, stride })
+    if width < 1 || height < 1 || stride < minimum {
+        return Err("invalid framebuffer dimensions or stride".into());
+    }
+    Ok(FramebufferMode {
+        width,
+        height,
+        bits_per_pixel: bits,
+        stride,
+    })
 }
 
-pub fn pack_rgb565(pixels: &[(u8, u8, u8)], width: usize, height: usize, stride: Option<usize>) -> Result<Vec<u8>, String> {
+pub fn pack_rgb565(
+    pixels: &[(u8, u8, u8)],
+    width: usize,
+    height: usize,
+    stride: Option<usize>,
+) -> Result<Vec<u8>, String> {
     let row_bytes = width.checked_mul(2).ok_or("RGB565 row is too large")?;
     let stride = stride.unwrap_or(row_bytes);
-    if stride < row_bytes || pixels.len() != width * height { return Err("RGB565 stride or dimensions are invalid".into()); }
+    if stride < row_bytes || pixels.len() != width * height {
+        return Err("RGB565 stride or dimensions are invalid".into());
+    }
     let mut packed = vec![0; stride * height];
     for (index, &(red, green, blue)) in pixels.iter().enumerate() {
-        let value = ((u16::from(red) * 31 / 255) << 11) | ((u16::from(green) * 63 / 255) << 5) | (u16::from(blue) * 31 / 255);
-        let y = index / width; let x = index % width;
+        let value = ((u16::from(red) * 31 / 255) << 11)
+            | ((u16::from(green) * 63 / 255) << 5)
+            | (u16::from(blue) * 31 / 255);
+        let y = index / width;
+        let x = index % width;
         packed[y * stride + x * 2..y * stride + x * 2 + 2].copy_from_slice(&value.to_le_bytes());
     }
     Ok(packed)
 }
 
-pub fn pack_xrgb8888(pixels: &[(u8, u8, u8)], width: usize, height: usize, stride: Option<usize>) -> Result<Vec<u8>, String> {
+pub fn pack_xrgb8888(
+    pixels: &[(u8, u8, u8)],
+    width: usize,
+    height: usize,
+    stride: Option<usize>,
+) -> Result<Vec<u8>, String> {
     let row_bytes = width.checked_mul(4).ok_or("XRGB8888 row is too large")?;
     let stride = stride.unwrap_or(row_bytes);
-    if stride < row_bytes || pixels.len() != width * height { return Err("XRGB8888 stride or dimensions are invalid".into()); }
+    if stride < row_bytes || pixels.len() != width * height {
+        return Err("XRGB8888 stride or dimensions are invalid".into());
+    }
     let mut packed = vec![0; stride * height];
     for (index, &(red, green, blue)) in pixels.iter().enumerate() {
-        let y = index / width; let x = index % width; let offset = y * stride + x * 4;
+        let y = index / width;
+        let x = index % width;
+        let offset = y * stride + x * 4;
         packed[offset..offset + 4].copy_from_slice(&[blue, green, red, 0]);
     }
     Ok(packed)
 }
 
 pub fn pack_frame(grey: &[u8], mode: FramebufferMode) -> Result<Vec<u8>, String> {
-    if grey.len() != WIDTH * HEIGHT { return Err("frame must be 160 by 60 pixels".into()); }
+    if grey.len() != WIDTH * HEIGHT {
+        return Err("frame must be 160 by 60 pixels".into());
+    }
     let scale = |x: usize, y: usize| -> u8 {
         let sx = (x * WIDTH / mode.width.max(1)).min(WIDTH - 1);
         let sy = (y * HEIGHT / mode.height.max(1)).min(HEIGHT - 1);
@@ -980,14 +1484,19 @@ pub fn pack_frame(grey: &[u8], mode: FramebufferMode) -> Result<Vec<u8>, String>
             let g = scale(x, y);
             let offset = y * mode.stride;
             if mode.bits_per_pixel == 16 {
-                let value = ((u16::from(g) * 31 / 255) << 11) | ((u16::from(g) * 63 / 255) << 5) | (u16::from(g) * 31 / 255);
+                let value = ((u16::from(g) * 31 / 255) << 11)
+                    | ((u16::from(g) * 63 / 255) << 5)
+                    | (u16::from(g) * 31 / 255);
                 let at = offset + x * 2;
                 packed[at..at + 2].copy_from_slice(&value.to_le_bytes());
             } else if mode.bits_per_pixel == 32 {
                 let at = offset + x * 4;
                 packed[at..at + 4].copy_from_slice(&[g, g, g, 0]);
             } else {
-                return Err(format!("unsupported framebuffer depth: {} bpp", mode.bits_per_pixel));
+                return Err(format!(
+                    "unsupported framebuffer depth: {} bpp",
+                    mode.bits_per_pixel
+                ));
             }
         }
     }
@@ -997,11 +1506,18 @@ pub fn pack_frame(grey: &[u8], mode: FramebufferMode) -> Result<Vec<u8>, String>
 pub fn write_framebuffer(grey: &[u8], device: &Path, sysfs: &Path) -> Result<(), String> {
     let mode = read_framebuffer_mode(sysfs)?;
     let data = pack_frame(grey, mode)?;
-    let file = File::options().write(true).open(device).map_err(|e| e.to_string())?;
+    let file = File::options()
+        .write(true)
+        .open(device)
+        .map_err(|e| e.to_string())?;
     let mut written = 0;
     while written < data.len() {
-        let n = file.write_at(&data[written..], written as u64).map_err(|e| e.to_string())?;
-        if n == 0 { return Err("short framebuffer write".into()); }
+        let n = file
+            .write_at(&data[written..], written as u64)
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("short framebuffer write".into());
+        }
         written += n;
     }
     Ok(())
@@ -1012,10 +1528,18 @@ pub fn claim_console(tty: &Path) -> Option<File> {
     const KD_GRAPHICS: libc::c_ulong = 0x01;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::OpenOptionsExt;
-    let file = File::options().read(true).write(true).custom_flags(libc::O_NOCTTY).open(tty).ok();
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOCTTY)
+        .open(tty)
+        .ok();
     if let Some(file) = &file {
         if unsafe { libc::ioctl(file.as_raw_fd(), KDSETMODE, KD_GRAPHICS) } < 0 {
-            eprintln!("cloudkey-display: cannot set {} to graphics mode", tty.display());
+            eprintln!(
+                "cloudkey-display: cannot set {} to graphics mode",
+                tty.display()
+            );
         }
     } else {
         eprintln!("cloudkey-display: cannot open {}", tty.display());
@@ -1032,12 +1556,23 @@ pub struct PageRotation {
 }
 
 impl PageRotation {
-    pub fn select<'a>(&mut self, pages: &'a [Page], now: f64, rotate_seconds: f64) -> Result<&'a Page, String> {
-        if pages.is_empty() { return Err("at least one page is required".into()); }
+    pub fn select<'a>(
+        &mut self,
+        pages: &'a [Page],
+        now: f64,
+        rotate_seconds: f64,
+    ) -> Result<&'a Page, String> {
+        if pages.is_empty() {
+            return Err("at least one page is required".into());
+        }
         let order: Vec<String> = pages.iter().map(|page| page.source_id.clone()).collect();
         let alerts: Vec<&Page> = pages.iter().filter(|page| page.data.alert).collect();
         if !alerts.is_empty() {
-            let selected = self.alert.as_ref().and_then(|id| alerts.iter().find(|page| &page.source_id == id).copied()).unwrap_or(alerts[0]);
+            let selected = self
+                .alert
+                .as_ref()
+                .and_then(|id| alerts.iter().find(|page| &page.source_id == id).copied())
+                .unwrap_or(alerts[0]);
             self.alert = Some(selected.source_id.clone());
             self.current = Some(selected.source_id.clone());
             self.last_order = order;
@@ -1047,9 +1582,16 @@ impl PageRotation {
             self.current = None;
             self.next_change = 0.0;
         }
-        if let Some(current) = self.current.as_ref().filter(|id| order.contains(id) && now < self.next_change) {
+        if let Some(current) = self
+            .current
+            .as_ref()
+            .filter(|id| order.contains(id) && now < self.next_change)
+        {
             self.last_order = order;
-            return pages.iter().find(|page| &page.source_id == current).ok_or("current page disappeared");
+            return pages
+                .iter()
+                .find(|page| &page.source_id == current)
+                .ok_or_else(|| "current page disappeared".to_owned());
         }
         let start = if let Some(current) = &self.current {
             if let Some(position) = order.iter().position(|id| id == current) {
@@ -1057,8 +1599,12 @@ impl PageRotation {
             } else if let Some(old_position) = self.last_order.iter().position(|id| id == current) {
                 let next_previous = &self.last_order[(old_position + 1) % self.last_order.len()];
                 order.iter().position(|id| id == next_previous).unwrap_or(0)
-            } else { 0 }
-        } else { 0 };
+            } else {
+                0
+            }
+        } else {
+            0
+        };
         let selected = &pages[start];
         self.current = Some(selected.source_id.clone());
         self.next_change = now + rotate_seconds;
@@ -1077,33 +1623,80 @@ pub fn write_png(path: &Path, pixels: &[u8]) -> Result<(), String> {
 }
 
 pub fn safe_name(value: &str) -> String {
-    let name: String = value.chars().filter_map(|c| {
-        if c.is_alphanumeric() || c == '-' || c == '_' { Some(c) } else { Some('_') }
-    }).take(48).collect();
-    if name.is_empty() { "page".into() } else { name }
+    let name: String = value
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(48)
+        .collect();
+    if name.is_empty() {
+        "page".into()
+    } else {
+        name
+    }
 }
 
-pub fn load_environment() -> Result<(Vec<(String, Value)>, Value, f64, f64, f64, Option<String>), String> {
+pub fn load_environment() -> Result<DisplayEnvironment, String> {
     let parse = |key: &str, default: &str| -> Result<Value, String> {
-        serde_json::from_str(&std::env::var(key).unwrap_or_else(|_| default.into())).map_err(|e| format!("invalid {key}: {e}"))
+        serde_json::from_str(&std::env::var(key).unwrap_or_else(|_| default.into()))
+            .map_err(|e| format!("invalid {key}: {e}"))
     };
     let plugins_value = parse("CLOUDKEY_DISPLAY_PAGES", "{}")?;
-    let plugins = plugins_value.as_object().ok_or("CLOUDKEY_DISPLAY_PAGES must be a JSON object")?
-        .iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+    let plugins = plugins_value
+        .as_object()
+        .ok_or("CLOUDKEY_DISPLAY_PAGES must be a JSON object")?
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
     let night = parse("CLOUDKEY_DISPLAY_NIGHT", "{}")?;
-    if !night.is_object() { return Err("CLOUDKEY_DISPLAY_NIGHT must be a JSON object".into()); }
-    let rotate = std::env::var("CLOUDKEY_DISPLAY_ROTATE_SECONDS").ok().and_then(|s| s.parse().ok()).filter(|n: &f64| n.is_finite() && *n > 0.0).unwrap_or(8.0);
-    let day = std::env::var("CLOUDKEY_DISPLAY_DAY_LEVEL").ok().and_then(|s| s.parse().ok()).filter(|n: &f64| n.is_finite()).map(|n| n.clamp(0.0, 1.0)).unwrap_or(1.0);
-    let fps = std::env::var("CLOUDKEY_DISPLAY_FPS").ok().and_then(|s| s.parse().ok())
-        .filter(|n: &f64| n.is_finite() && (1.0..=MAX_DISPLAY_FPS).contains(n)).unwrap_or(25.0);
-    let font = std::env::var("CLOUDKEY_DISPLAY_FONT").ok().filter(|s| !s.is_empty());
+    if !night.is_object() {
+        return Err("CLOUDKEY_DISPLAY_NIGHT must be a JSON object".into());
+    }
+    let rotate = std::env::var("CLOUDKEY_DISPLAY_ROTATE_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|n: &f64| n.is_finite() && *n > 0.0)
+        .unwrap_or(8.0);
+    let day = std::env::var("CLOUDKEY_DISPLAY_DAY_LEVEL")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|n: &f64| n.is_finite())
+        .map(|n| n.clamp(0.0, 1.0))
+        .unwrap_or(1.0);
+    let fps = std::env::var("CLOUDKEY_DISPLAY_FPS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .filter(|n: &f64| n.is_finite() && (1.0..=MAX_DISPLAY_FPS).contains(n))
+        .unwrap_or(25.0);
+    let font = std::env::var("CLOUDKEY_DISPLAY_FONT")
+        .ok()
+        .filter(|s| !s.is_empty());
     Ok((plugins, night, rotate, day, fps, font))
 }
 
-pub fn render_environment_frame(renderer: &Renderer, page: &Page, now: f64, night: &Value, day_level: f64, animation_seconds: f64) -> Result<Vec<u8>, String> {
-    let start = night.get("start").and_then(Value::as_str).unwrap_or("22:00");
+pub fn render_environment_frame(
+    renderer: &Renderer,
+    page: &Page,
+    now: f64,
+    night: &Value,
+    day_level: f64,
+    animation_seconds: f64,
+) -> Result<Vec<u8>, String> {
+    let start = night
+        .get("start")
+        .and_then(Value::as_str)
+        .unwrap_or("22:00");
     let end = night.get("end").and_then(Value::as_str).unwrap_or("07:00");
-    let level = night.get("level").and_then(number).unwrap_or(0.25).clamp(0.0, 1.0);
+    let level = night
+        .get("level")
+        .and_then(number)
+        .unwrap_or(0.25)
+        .clamp(0.0, 1.0);
     let blank = night.get("blank").and_then(Value::as_bool).unwrap_or(false);
     let factor = local_night_factor(now, start, end, day_level, level, blank)?;
     let mut frame = renderer.render(page, animation_seconds);
@@ -1120,4 +1713,3 @@ pub fn page_from_json_str(text: &str, source: &str, now: f64) -> Result<Page, St
 
 #[cfg(test)]
 mod tests;
-

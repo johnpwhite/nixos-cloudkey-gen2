@@ -10,16 +10,21 @@ struct TempDir(PathBuf);
 
 impl Deref for TempDir {
     type Target = std::path::Path;
-    fn deref(&self) -> &std::path::Path { &self.0 }
+    fn deref(&self) -> &std::path::Path {
+        &self.0
+    }
 }
 
 impl Drop for TempDir {
-    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
 }
 
 fn temp_dir() -> TempDir {
     let id = TEMP_ID.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("cloudkey-display-cli-{}-{id}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("cloudkey-display-cli-{}-{id}", std::process::id()));
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).unwrap();
     TempDir(path)
@@ -28,7 +33,10 @@ fn temp_dir() -> TempDir {
 fn command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_cloudkey-display"));
     command.env("CLOUDKEY_DISPLAY_PAGES", "{}");
-    command.env("CLOUDKEY_DISPLAY_NIGHT", r#"{"start":"00:00","end":"00:00","level":0.25,"blank":false}"#);
+    command.env(
+        "CLOUDKEY_DISPLAY_NIGHT",
+        r#"{"start":"00:00","end":"00:00","level":0.25,"blank":false}"#,
+    );
     command.env("CLOUDKEY_DISPLAY_DAY_LEVEL", "1");
     command
 }
@@ -49,18 +57,43 @@ fn png_directory_mode_renders_files_without_a_framebuffer() {
     fs::create_dir(&page_dir).unwrap();
     fs::write(page_dir.join("flow.json"), flow_page()).unwrap();
     let output = root.join("preview");
-    let status = command().args(["--png-dir", output.to_str().unwrap(), "--page-dir", page_dir.to_str().unwrap()]).status().unwrap();
+    let status = command()
+        .args([
+            "--png-dir",
+            output.to_str().unwrap(),
+            "--page-dir",
+            page_dir.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
     assert!(status.success());
-    let files: Vec<_> = fs::read_dir(&output).unwrap().filter_map(Result::ok).collect();
-    assert!(files.len() >= 2, "the system page and the JSON page must render");
+    let files: Vec<_> = fs::read_dir(&output)
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert!(
+        files.len() >= 2,
+        "the system page and the JSON page must render"
+    );
     for file in files {
         let decoder = png::Decoder::new(fs::File::open(file.path()).unwrap());
         let reader = decoder.read_info().unwrap();
         assert_eq!((reader.info().width, reader.info().height), (160, 60));
     }
     let one = root.join("one.png");
-    assert!(command().args(["--png", one.to_str().unwrap(), "--page-dir", page_dir.to_str().unwrap()]).status().unwrap().success());
-    let reader = png::Decoder::new(fs::File::open(one).unwrap()).read_info().unwrap();
+    assert!(command()
+        .args([
+            "--png",
+            one.to_str().unwrap(),
+            "--page-dir",
+            page_dir.to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let reader = png::Decoder::new(fs::File::open(one).unwrap())
+        .read_info()
+        .unwrap();
     assert_eq!((reader.info().width, reader.info().height), (160, 60));
 }
 
@@ -71,9 +104,18 @@ fn frames_render_a_selected_flow_page_at_the_configured_fps() {
     fs::create_dir(&page_dir).unwrap();
     fs::write(page_dir.join("flow.json"), flow_page()).unwrap();
     let output = root.join("frames");
-    assert!(command().env("CLOUDKEY_DISPLAY_FPS", "25")
-        .args(["--frames", output.to_str().unwrap(), "3", "--page-dir", page_dir.to_str().unwrap()])
-        .status().unwrap().success());
+    assert!(command()
+        .env("CLOUDKEY_DISPLAY_FPS", "25")
+        .args([
+            "--frames",
+            output.to_str().unwrap(),
+            "3",
+            "--page-dir",
+            page_dir.to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
     let first = fs::read(output.join("0000.png")).unwrap();
     let second = fs::read(output.join("0001.png")).unwrap();
     let third = fs::read(output.join("0002.png")).unwrap();
