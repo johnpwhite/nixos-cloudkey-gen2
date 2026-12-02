@@ -4,6 +4,7 @@ use cloudkey_display::{
     PluginPoller, Renderer, DEFAULT_PAGE_DIR, EXTRA_FILE, HEIGHT, WIDTH,
 };
 use serde_json::Value;
+use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -135,6 +136,15 @@ fn now_seconds() -> f64 {
         .as_secs_f64()
 }
 
+fn page_animation_time(origins: &mut HashMap<String, f64>, page: &Page, now: f64) -> f64 {
+    if page.is_scene() {
+        let started = *origins.entry(page.source_id.clone()).or_insert(now);
+        (now - started).max(0.0)
+    } else {
+        now
+    }
+}
+
 fn run_plugins_once(configuration: &[(String, Value)]) -> Vec<Page> {
     let mut pages = Vec::new();
     for (name, options) in configuration {
@@ -182,7 +192,7 @@ fn selected_preview_page(pages: &[Page]) -> Result<&Page, String> {
     }
     Ok(pages
         .iter()
-        .find(|page| page.has_active_flow())
+        .find(|page| page.has_animation())
         .unwrap_or(selected))
 }
 
@@ -272,6 +282,7 @@ fn execute(args: Args) -> Result<(), String> {
     let mut frame = vec![0; WIDTH * HEIGHT];
     let mut burn_scratch = vec![0; WIDTH * HEIGHT];
     let mut cached_pages = Vec::new();
+    let mut scene_origins = HashMap::new();
     let mut page_refresh = -1.0;
     run_display_loop::<String>(&STOP_REQUESTED, || {
         let now_instant = Instant::now();
@@ -293,13 +304,14 @@ fn execute(args: Args) -> Result<(), String> {
             );
             page_refresh = monotonic_now;
         }
-        let pages: Vec<Page> = cached_pages
-            .iter()
-            .filter(|page| page.is_fresh(wall_time))
-            .cloned()
-            .collect();
-        let selected = rotation.select(&pages, wall_time, rotate_seconds)?;
-        let animation = selected.has_active_flow();
+        cached_pages.retain(|page| page.is_fresh(wall_time));
+        scene_origins.retain(|source, _| {
+            cached_pages
+                .iter()
+                .any(|page| page.source_id == *source && page.is_scene())
+        });
+        let selected = rotation.select(&cached_pages, wall_time, rotate_seconds)?;
+        let animation = selected.has_animation();
         let period = if animation {
             Duration::from_secs_f64(1.0 / fps)
         } else {
@@ -308,7 +320,11 @@ fn execute(args: Args) -> Result<(), String> {
         renderer.render_into(
             &mut frame,
             &selected.data,
-            if animation { monotonic_now } else { 0.0 },
+            if animation {
+                page_animation_time(&mut scene_origins, selected, monotonic_now)
+            } else {
+                0.0
+            },
         );
         let start = night
             .get("start")
@@ -406,5 +422,20 @@ mod tests {
         ));
         signal_thread.join().unwrap();
         assert!(started.elapsed() < Duration::from_millis(250));
+    }
+
+    #[test]
+    fn scene_time_continues_when_a_plugin_refreshes_its_page() {
+        let raw = serde_json::json!({
+            "version": 1,
+            "title": "Scene",
+            "ttl": 60,
+            "scene": {"sprites": [], "scenes": [{"seconds": 10}]}
+        });
+        let first = cloudkey_display::validate_page(&raw, "plugin:scene", 1.0).unwrap();
+        let refreshed = cloudkey_display::validate_page(&raw, "plugin:scene", 11.0).unwrap();
+        let mut origins = HashMap::new();
+        assert_eq!(page_animation_time(&mut origins, &first, 5.0), 0.0);
+        assert_eq!(page_animation_time(&mut origins, &refreshed, 9.0), 4.0);
     }
 }

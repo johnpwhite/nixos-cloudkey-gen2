@@ -10,8 +10,11 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+mod scene;
 
 pub const WIDTH: usize = 160;
 pub const HEIGHT: usize = 60;
@@ -23,6 +26,7 @@ pub const MAX_PLUGIN_OUTPUT: usize = 65_536;
 pub const MAX_PAGE_BYTES: usize = 65_536;
 pub const MAX_TEXT_LENGTH: usize = 256;
 const DEFAULT_FONT: &[u8] = include_bytes!("../fonts/Aileron-Regular.otf");
+const MAX_SCENE_GLYPHS: usize = 512;
 
 pub type DisplayEnvironment = (Vec<(String, Value)>, Value, f64, f64, f64, Option<String>);
 
@@ -49,6 +53,7 @@ pub struct PageData {
     pub items: Vec<Item>,
     pub alert: bool,
     pub flows: Vec<Flow>,
+    pub(crate) scene: Option<scene::ScenePage>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +70,14 @@ impl Page {
 
     pub fn has_active_flow(&self) -> bool {
         self.data.flows.iter().any(|flow| flow.level > 0.0)
+    }
+
+    pub fn has_animation(&self) -> bool {
+        self.has_active_flow() || self.data.scene.is_some()
+    }
+
+    pub fn is_scene(&self) -> bool {
+        self.data.scene.is_some()
     }
 }
 
@@ -156,12 +169,17 @@ pub fn validate_page(
         .and_then(number)
         .filter(|n| *n > 0.0)
         .ok_or("page ttl must be a positive finite number")?;
-    let raw_items = object
-        .get("items")
-        .and_then(Value::as_array)
-        .ok_or("page items must contain one to four entries")?;
-    if !(1..=4).contains(&raw_items.len()) {
+    let scene = object.get("scene").map(scene::parse_scene).transpose()?;
+    let raw_items = object.get("items").and_then(Value::as_array);
+    if object.contains_key("items") && raw_items.is_none() {
+        return Err("page items must be an array".into());
+    }
+    let raw_items = raw_items.map(Vec::as_slice).unwrap_or(&[]);
+    if scene.is_none() && !(1..=4).contains(&raw_items.len()) {
         return Err("page items must contain one to four entries".into());
+    }
+    if scene.is_some() && raw_items.len() > 4 {
+        return Err("scene pages may contain at most four items".into());
     }
     let mut items = Vec::with_capacity(raw_items.len());
     for raw in raw_items {
@@ -221,6 +239,9 @@ pub fn validate_page(
     };
     let mut flows = Vec::new();
     if let Some(raw_flows) = object.get("flows") {
+        if scene.is_some() {
+            return Err("scene pages cannot use flows".into());
+        }
         if items.len() != 4 {
             return Err("flows require exactly four items".into());
         }
@@ -258,6 +279,7 @@ pub fn validate_page(
             items,
             alert,
             flows,
+            scene,
         },
         updated_at,
     })
@@ -631,6 +653,7 @@ pub fn system_page(
             ttl: 5.0,
             alert: false,
             flows: Vec::new(),
+            scene: None,
             items: vec![
                 Item {
                     label: "IP".into(),
@@ -768,8 +791,11 @@ pub fn collect_pages(
         .collect()
 }
 
+type SceneGlyphCache = Mutex<HashMap<(char, u32), (fontdue::Metrics, Vec<u8>)>>;
+
 pub struct Renderer {
     font: Font,
+    scene_glyphs: SceneGlyphCache,
 }
 
 impl Renderer {
@@ -784,7 +810,10 @@ impl Renderer {
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         Font::from_bytes(bytes, FontSettings::default())
-            .map(|font| Self { font })
+            .map(|font| Self {
+                font,
+                scene_glyphs: Mutex::new(HashMap::new()),
+            })
             .map_err(|e| format!("cannot load font: {e:?}"))
     }
 
@@ -797,10 +826,52 @@ impl Renderer {
     pub fn render_into(&self, pixels: &mut [u8], data: &PageData, time_seconds: f64) {
         assert_eq!(pixels.len(), WIDTH * HEIGHT);
         pixels.fill(0);
-        if data.flows.iter().any(|flow| flow.level > 0.0) {
+        if let Some(scene) = &data.scene {
+            scene::render_scene(self, pixels, scene, time_seconds);
+        } else if data.flows.iter().any(|flow| flow.level > 0.0) {
             self.draw_flow_page(pixels, data, time_seconds);
         } else {
             self.draw_standard_page(pixels, data);
+        }
+    }
+
+    pub(crate) fn scene_text_width(&self, size: f32, text: &str) -> f32 {
+        text_width(&self.font, size, text)
+    }
+
+    pub(crate) fn draw_scene_text(
+        &self,
+        pixels: &mut [u8],
+        size: f32,
+        x: i32,
+        y: i32,
+        text: &str,
+        color: u8,
+    ) {
+        let ascent = self
+            .font
+            .horizontal_line_metrics(size)
+            .map(|metrics| metrics.ascent)
+            .unwrap_or(size * 0.8);
+        let baseline = y as f32 + ascent;
+        let mut cursor = x as f32;
+        let mut glyphs = self
+            .scene_glyphs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for character in text.chars() {
+            let key = (character, size.to_bits());
+            if !glyphs.contains_key(&key) && glyphs.len() < MAX_SCENE_GLYPHS {
+                glyphs.insert(key, self.font.rasterize(character, size));
+            }
+            if let Some((metrics, bitmap)) = glyphs.get(&key) {
+                draw_glyph_over(pixels, metrics, bitmap, cursor, baseline, color);
+                cursor += metrics.advance_width;
+            } else {
+                let (metrics, bitmap) = self.font.rasterize(character, size);
+                draw_glyph_over(pixels, &metrics, &bitmap, cursor, baseline, color);
+                cursor += metrics.advance_width;
+            }
         }
     }
 
@@ -1115,21 +1186,57 @@ fn draw_text(p: &mut [u8], font: &Font, size: f32, x: i32, y: i32, text: &str, c
     let mut cursor = x as f32;
     for ch in text.chars() {
         let (metrics, bitmap) = font.rasterize(ch, size);
-        let left = cursor.round() as i32 + metrics.xmin;
-        let top = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
-        for row in 0..metrics.height {
-            for column in 0..metrics.width {
-                let px = left + column as i32;
-                let py = top + row as i32;
-                if px >= 0 && py >= 0 && px < WIDTH as i32 && py < HEIGHT as i32 {
-                    let coverage = bitmap[row * metrics.width + column] as u16;
-                    let index = py as usize * WIDTH + px as usize;
-                    let added = (u16::from(color) * coverage + 127) / 255;
-                    p[index] = (u16::from(p[index]).max(added)) as u8;
-                }
+        draw_glyph(p, &metrics, &bitmap, cursor, baseline, color);
+        cursor += metrics.advance_width;
+    }
+}
+
+fn draw_glyph(
+    pixels: &mut [u8],
+    metrics: &fontdue::Metrics,
+    bitmap: &[u8],
+    cursor: f32,
+    baseline: f32,
+    color: u8,
+) {
+    let left = cursor.round() as i32 + metrics.xmin;
+    let top = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
+    for row in 0..metrics.height {
+        for column in 0..metrics.width {
+            let px = left + column as i32;
+            let py = top + row as i32;
+            if px >= 0 && py >= 0 && px < WIDTH as i32 && py < HEIGHT as i32 {
+                let coverage = bitmap[row * metrics.width + column] as u16;
+                let index = py as usize * WIDTH + px as usize;
+                let added = (u16::from(color) * coverage + 127) / 255;
+                pixels[index] = (u16::from(pixels[index]).max(added)) as u8;
             }
         }
-        cursor += metrics.advance_width;
+    }
+}
+
+fn draw_glyph_over(
+    pixels: &mut [u8],
+    metrics: &fontdue::Metrics,
+    bitmap: &[u8],
+    cursor: f32,
+    baseline: f32,
+    color: u8,
+) {
+    let left = cursor.round() as i32 + metrics.xmin;
+    let top = (baseline - metrics.ymin as f32 - metrics.height as f32).round() as i32;
+    for row in 0..metrics.height {
+        for column in 0..metrics.width {
+            let px = left + column as i32;
+            let py = top + row as i32;
+            if px >= 0 && py >= 0 && px < WIDTH as i32 && py < HEIGHT as i32 {
+                let coverage = u32::from(bitmap[row * metrics.width + column]);
+                let index = py as usize * WIDTH + px as usize;
+                let foreground = u32::from(color) * coverage;
+                let background = u32::from(pixels[index]) * (255 - coverage);
+                pixels[index] = ((foreground + background + 127) / 255) as u8;
+            }
+        }
     }
 }
 
@@ -1137,6 +1244,12 @@ fn put_pixel(p: &mut [u8], x: i32, y: i32, grey: u8) {
     if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
         let index = y as usize * WIDTH + x as usize;
         p[index] = p[index].max(grey);
+    }
+}
+
+fn set_pixel(p: &mut [u8], x: i32, y: i32, grey: u8) {
+    if (0..WIDTH as i32).contains(&x) && (0..HEIGHT as i32).contains(&y) {
+        p[y as usize * WIDTH + x as usize] = grey;
     }
 }
 

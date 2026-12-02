@@ -123,6 +123,42 @@ fn frames_render_a_selected_flow_page_at_the_configured_fps() {
     assert_ne!(second, third);
 }
 
+#[test]
+fn frames_render_the_example_scene_page() {
+    let root = temp_dir();
+    let page_dir = root.join("pages");
+    fs::create_dir(&page_dir).unwrap();
+    fs::write(
+        page_dir.join("scene.json"),
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../examples/scene-page.json"
+        )),
+    )
+    .unwrap();
+    let output = root.join("scene-frames");
+    assert!(command()
+        .env("CLOUDKEY_DISPLAY_FPS", "25")
+        .args([
+            "--frames",
+            output.to_str().unwrap(),
+            "30",
+            "--page-dir",
+            page_dir.to_str().unwrap()
+        ])
+        .status()
+        .unwrap()
+        .success());
+    let frames: Vec<_> = (0..30)
+        .map(|index| fs::read(output.join(format!("{index:04}.png"))).unwrap())
+        .collect();
+    assert_ne!(frames[0], frames[25]);
+    for frame in frames {
+        let reader = png::Decoder::new(frame.as_slice()).read_info().unwrap();
+        assert_eq!((reader.info().width, reader.info().height), (160, 60));
+    }
+}
+
 /// Regression (2 Dec 2026): a service PATH without `sh` made every plug-in fail with
 /// "No such file or directory". Plug-ins must start through /bin/sh, not a PATH lookup.
 #[test]

@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "title": "Little world",
+  "ttl": 60,
+  "scene": {
+    "seed": 31,
+    "sprites": [
+      {
+        "name": "figure",
+        "rows": [
+          "..cccc..",
+          ".cccccc.",
+          ".cfccfc.",
+          ".cccccc.",
+          "..cccc..",
+          "...cce..",
+          "..cccc..",
+          ".cc..cc.",
+          ".cc..cc.",
+          "..c..c..",
+          ".c....c.",
+          ".c....c."
+        ],
+        "frames": [
+          [
+            "..cccc..",
+            ".cccccc.",
+            ".cfccfc.",
+            ".cccccc.",
+            "..cccc..",
+            "....ce..",
+            "..cccc..",
+            ".cc..cc.",
+            ".cc..cc.",
+            "..c..c..",
+            ".c...cc.",
+            ".c...cc."
+          ],
+          [
+            "..cccc..",
+            ".cccccc.",
+            ".cfccfc.",
+            ".cccccc.",
+            "..cccc..",
+            "..ce....",
+            "..cccc..",
+            ".cc..cc.",
+            ".cc..cc.",
+            "..c..c..",
+            ".cc...c.",
+            ".cc...c."
+          ]
+        ],
+        "fps": 5
+      },
+      {
+        "name": "portal",
+        "rows": [
+          "..bbbb..",
+          ".b....b.",
+          "b..ee..b",
+          "b.e..e.b",
+          "b.e..e.b",
+          "b..ee..b",
+          "b......b",
+          ".b....b."
+        ],
+        "frames": [
+          [
+            "..cccc..",
+            ".c....c.",
+            "c..ff..c",
+            "c.f..f.c",
+            "c.f..f.c",
+            "c..ff..c",
+            "c......c",
+            ".c....c."
+          ]
+        ],
+        "fps": 3
+      },
+      {
+        "name": "ground",
+        "rows": ["..66...6..66..6.", "6677667766776677", "8888888888888888", "7777777777777777"]
+      },
+      {
+        "name": "ridge",
+        "rows": [".......5........", ".....55555......", "...56666665.....", ".56666666666665.", "6666666666666666", "5555555555555555"]
+      },
+      {
+        "name": "cloud",
+        "rows": ["....cc..........", "...cccccc.......", "..cccccccc......", ".ccccccccc......", "....cccc........"]
+      },
+      {
+        "name": "sun",
+        "rows": ["...777...", ".7.777.7.", "..77777..", "777777777", "..77777..", ".7.777.7.", "...777..."]
+      },
+      {
+        "name": "moon",
+        "rows": ["...888...", ".88...8..", "88....8..", "88....8..", "88....8..", ".88...8..", "...888..."]
+      },
+      {
+        "name": "crown",
+        "rows": ["9.9.9.9.9", "999999999", ".9999999.", "..99999.."]
+      },
+      {"name": "coin", "rows": [".99.", "9999", "9999", ".99."]},
+      {"name": "spark", "rows": [".f.", "fff", ".f."]}
+    ],
+    "scenes": [
+      {
+        "seconds": 12,
+        "sky": {
+          "fill": 2,
+          "stars": [
+            {"x": 12, "y": 8, "level": 8, "period": 1.2},
+            {"x": 34, "y": 17, "level": 10, "period": 1.8},
+            {"x": 96, "y": 7, "level": 7, "period": 1.4},
+            {"x": 141, "y": 18, "level": 9, "period": 2.1}
+          ],
+          "body": {"sprite": "sun", "x": 129, "y": 5}
+        },
+        "layers": [
+          {"sprite": "cloud", "y": 13, "speed": -1.5},
+          {"sprite": "ridge", "y": 40, "speed": -3},
+          {"sprite": "ground", "y": 56, "speed": -11}
+        ],
+        "actors": [
+          {"sprite": "figure", "label": "Alex", "x": 15, "y": 42, "behavior": "walk", "speed": 10, "range": [4, 72]},
+          {"sprite": "figure", "label": "Sam", "x": 91, "y": 42, "behavior": "jump", "height": 9, "period": 1.8},
+          {"sprite": "portal", "x": 25, "y": 32, "behavior": "still"},
+          {"sprite": "figure", "label": "Robin", "x": 25, "y": 42, "target": 110, "behavior": "enter", "delay": 1.5, "duration": 3, "speed": 40},
+          {"sprite": "figure", "label": "Sam", "x": 91, "y": 42, "target": 170, "behavior": "leave", "delay": 7, "duration": 3, "speed": 32},
+          {"sprite": "figure", "label": "Alex", "x": 131, "y": 42, "behavior": "swing", "speed": 4}
+        ],
+        "particles": [
+          {"kind": "burst", "x": 29, "y": 37, "start": 1.5, "rate": 28, "lifetime": 1.4, "level": 15, "gravity": 3, "sprite": "spark"},
+          {"kind": "fountain", "x": 78, "y": 54, "width": 6, "rate": 2, "lifetime": 2.2, "level": 10, "gravity": 13, "sprite": "coin"}
+        ],
+        "texts": [
+          {"text": "A SMALL SHARED WORLD", "x": 4, "y": 2, "size": 8, "effect": "slide-in", "side": "left", "duration": 1.2, "level": 15}
+        ]
+      },
+      {
+        "seconds": 12,
+        "sky": {
+          "fill": 1,
+          "stars": [
+            {"x": 15, "y": 10, "level": 11, "period": 1.3},
+            {"x": 48, "y": 5, "level": 12, "period": 1.8},
+            {"x": 121, "y": 12, "level": 9, "period": 1.1},
+            {"x": 149, "y": 7, "level": 10, "period": 2.2}
+          ],
+          "body": {"sprite": "moon", "x": 128, "y": 4}
+        },
+        "layers": [
+          {"sprite": "cloud", "y": 13, "speed": -0.5},
+          {"sprite": "ground", "y": 56, "speed": -3}
+        ],
+        "columns": [
+          {"x": 26, "y": 59, "width": 18, "height": 30, "label": "ALEX", "value": 1250, "level": 14, "top": "crown"},
+          {"x": 71, "y": 59, "width": 18, "height": 21, "label": "SAM", "value": 860, "level": 12},
+          {"x": 116, "y": 59, "width": 18, "height": 12, "label": "ROBIN", "value": 420, "level": 10}
+        ],
+        "particles": [
+          {"kind": "rain", "x": 4, "y": -2, "width": 150, "rate": 4, "lifetime": 5, "level": 12, "gravity": 2, "sprite": "coin"},
+          {"kind": "sparkle", "x": 29, "y": 9, "width": 10, "rate": 3, "lifetime": 2.5, "level": 15, "sprite": "spark"}
+        ],
+        "texts": [
+          {"text": "PODIUM", "x": 5, "y": 3, "size": 9, "effect": "blink", "period": 2, "level": 15}
+        ]
+      }
+    ]
+  }
+}

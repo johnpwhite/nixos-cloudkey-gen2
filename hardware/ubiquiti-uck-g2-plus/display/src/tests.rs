@@ -148,7 +148,7 @@ fn filetime_set(path: &Path, seconds: i64) {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
     let times = [libc::timespec {
-        tv_sec: seconds as libc::time_t,
+        tv_sec: seconds as _,
         tv_nsec: 0,
     }; 2];
     assert_eq!(
@@ -809,4 +809,397 @@ fn burn_in_shift_uses_the_thirty_second_path_step() {
     frame[20 * WIDTH + 20] = 255;
     move_for_burn_in(&mut frame, 30.0, 30);
     assert_eq!(frame[20 * WIDTH + 21], 255);
+}
+
+fn empty_scene_page() -> Value {
+    serde_json::json!({
+        "version": 1,
+        "title": "Test scene",
+        "ttl": 60,
+        "scene": {
+            "seed": 5,
+            "sprites": [
+                {"name": "dot", "rows": ["f"]},
+                {"name": "animated", "rows": ["f"], "frames": [["8"]], "fps": 1}
+            ],
+            "scenes": [{"seconds": 4, "sky": {"fill": 0}, "actors": []}]
+        }
+    })
+}
+
+fn actor_scene(actor: Value) -> Page {
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["actors"] = serde_json::json!([actor]);
+    page(&raw, "scene-test", 0.0)
+}
+
+fn pixel(frame: &[u8], x: usize, y: usize) -> u8 {
+    frame[y * WIDTH + x]
+}
+
+#[test]
+fn scene_pages_need_no_items_and_use_the_animation_schedule() {
+    let parsed = page(&empty_scene_page(), "scene", 0.0);
+    assert!(parsed.data.items.is_empty());
+    assert!(parsed.has_animation());
+    let mut legacy = make_data(1);
+    legacy.as_object_mut().unwrap().remove("items");
+    assert!(validate_page(&legacy, "legacy", 0.0).is_err());
+}
+
+#[test]
+fn scene_frames_use_the_existing_brightness_and_burn_in_shift() {
+    let page = actor_scene(serde_json::json!({
+        "sprite":"dot","x":20,"y":20,"behavior":"still"
+    }));
+    let renderer = Renderer::bundled();
+    let night = serde_json::json!({
+        "start":"00:00","end":"00:00","level":0.25,"blank":false
+    });
+    let first = render_environment_frame(&renderer, &page, 0.0, &night, 0.5, 0.0).unwrap();
+    assert_eq!(pixel(&first, 20, 20), 128);
+    let shifted = render_environment_frame(&renderer, &page, 30.0, &night, 0.5, 0.0).unwrap();
+    assert_eq!(pixel(&shifted, 21, 20), 128);
+}
+
+#[test]
+fn scene_sprite_validation_rejects_bad_pixels_ragged_rows_and_bad_limits() {
+    let mut raw = empty_scene_page();
+    raw["scene"]["sprites"][0]["rows"] = serde_json::json!(["f", "ff"]);
+    assert!(validate_page(&raw, "ragged", 0.0).is_err());
+    raw = empty_scene_page();
+    raw["scene"]["sprites"][0]["rows"] = serde_json::json!(["z"]);
+    assert!(validate_page(&raw, "character", 0.0).is_err());
+    raw = empty_scene_page();
+    raw["scene"]["sprites"][0]["rows"] = serde_json::json!(["f".repeat(33)]);
+    assert!(validate_page(&raw, "sprite-size", 0.0).is_err());
+
+    raw = empty_scene_page();
+    let extra: Vec<Value> = (0..33)
+        .map(|index| serde_json::json!({"name":format!("extra-{index}"),"rows":["f"]}))
+        .collect();
+    raw["scene"]["sprites"] = Value::Array(extra);
+    assert!(validate_page(&raw, "sprite-count", 0.0).is_err());
+
+    raw = empty_scene_page();
+    raw["scene"]["scenes"] = Value::Array(vec![raw["scene"]["scenes"][0].clone(); 9]);
+    assert!(validate_page(&raw, "scene-count", 0.0).is_err());
+}
+
+#[test]
+fn scene_validation_rejects_unknown_references_bad_behaviors_and_oversized_pages() {
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["actors"] = serde_json::json!([
+        {"sprite":"missing","x":0,"y":0,"behavior":"still"}
+    ]);
+    assert!(validate_page(&raw, "unknown-sprite", 0.0).is_err());
+    raw["scene"]["scenes"][0]["actors"] = serde_json::json!([
+        {"sprite":"dot","x":0,"y":0,"behavior":"teleport"}
+    ]);
+    assert!(validate_page(&raw, "bad-behavior", 0.0).is_err());
+    raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["seconds"] = Value::from(301);
+    assert!(validate_page(&raw, "duration", 0.0).is_err());
+    raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["columns"] = serde_json::json!([
+        {"x":0,"y":10,"width":4,"height":8,"value":1000000000}
+    ]);
+    assert!(validate_page(&raw, "column-value-limit", 0.0).is_err());
+    raw["scene"]["scenes"][0]["columns"][0]["value"] = Value::from(-1);
+    assert!(validate_page(&raw, "negative-column-value", 0.0).is_err());
+    let too_large = vec![b' '; MAX_PLUGIN_OUTPUT + 1];
+    assert!(parse_plugin_output(&too_large, "scene", 0.0).is_err());
+}
+
+#[test]
+fn scene_actor_behaviors_draw_expected_pixels_at_fixed_times() {
+    let renderer = Renderer::bundled();
+
+    let still = actor_scene(serde_json::json!({
+        "sprite":"dot","x":5,"y":5,"behavior":"still"
+    }));
+    let first = renderer.render(&still, 0.0);
+    let later = renderer.render(&still, 3.0);
+    assert_eq!(first, later);
+    assert_eq!(pixel(&first, 5, 5), 255);
+
+    let walking = actor_scene(serde_json::json!({
+        "sprite":"dot","x":5,"y":5,"behavior":"walk","speed":1,"range":[0,10]
+    }));
+    let frame = renderer.render(&walking, 1.0);
+    assert_eq!(pixel(&frame, 6, 5), 255);
+    assert_eq!(pixel(&frame, 5, 5), 0);
+
+    let across = actor_scene(serde_json::json!({
+        "sprite":"dot","x":5,"y":5,"behavior":"walk","walk_mode":"across","speed":2
+    }));
+    assert_eq!(pixel(&renderer.render(&across, 1.0), 7, 5), 255);
+
+    let jumping = actor_scene(serde_json::json!({
+        "sprite":"dot","x":5,"y":10,"behavior":"jump","height":4,"period":4
+    }));
+    assert_eq!(pixel(&renderer.render(&jumping, 2.0), 5, 6), 255);
+
+    let bobbing = actor_scene(serde_json::json!({
+        "sprite":"dot","x":5,"y":10,"behavior":"bob","amplitude":2,"period":4
+    }));
+    assert_eq!(pixel(&renderer.render(&bobbing, 1.0), 5, 8), 255);
+
+    let swinging = actor_scene(serde_json::json!({
+        "sprite":"animated","x":5,"y":5,"behavior":"swing"
+    }));
+    assert_eq!(pixel(&renderer.render(&swinging, 0.0), 5, 5), 255);
+    assert_eq!(pixel(&renderer.render(&swinging, 1.0), 5, 5), 136);
+
+    let entering = actor_scene(serde_json::json!({
+        "sprite":"dot","x":0,"y":5,"target":4,"speed":2,"duration":2,"behavior":"enter"
+    }));
+    assert_eq!(pixel(&renderer.render(&entering, 0.0), 0, 5), 0);
+    assert_eq!(pixel(&renderer.render(&entering, 1.0), 2, 5), 128);
+
+    let leaving = actor_scene(serde_json::json!({
+        "sprite":"dot","x":0,"y":5,"target":4,"speed":2,"duration":2,"behavior":"leave"
+    }));
+    assert_eq!(pixel(&renderer.render(&leaving, 0.0), 0, 5), 255);
+    assert_eq!(pixel(&renderer.render(&leaving, 1.0), 2, 5), 128);
+    assert_eq!(pixel(&renderer.render(&leaving, 2.0), 4, 5), 0);
+}
+
+#[test]
+fn scene_text_effects_and_columns_change_at_the_expected_times() {
+    let renderer = Renderer::bundled();
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["texts"] = serde_json::json!([
+        {"text":"ALEX","x":5,"y":5,"size":8,"effect":"none"}
+    ]);
+    let plain = page(&raw, "plain", 0.0);
+    assert_eq!(renderer.render(&plain, 0.0), renderer.render(&plain, 3.0));
+
+    raw["scene"]["scenes"][0]["texts"][0]["effect"] = Value::String("slide-in".into());
+    raw["scene"]["scenes"][0]["texts"][0]["duration"] = Value::from(1);
+    let slide = page(&raw, "slide", 0.0);
+    let at_start = renderer.render(&slide, 0.0);
+    let at_end = renderer.render(&slide, 1.0);
+    assert_ne!(at_start, at_end);
+    raw["scene"]["scenes"][0]["texts"][0]["effect"] = Value::String("none".into());
+    let fixed = page(&raw, "fixed", 0.0);
+    assert_eq!(at_end, renderer.render(&fixed, 1.0));
+
+    raw["scene"]["scenes"][0]["texts"][0]["effect"] = Value::String("blink".into());
+    let blink = page(&raw, "blink", 0.0);
+    assert!(renderer.render(&blink, 0.0).iter().any(|value| *value > 0));
+    assert!(renderer
+        .render(&blink, 0.75)
+        .iter()
+        .all(|value| *value == 0));
+
+    raw["scene"]["scenes"][0]["texts"][0]["effect"] = Value::String("scroll".into());
+    raw["scene"]["scenes"][0]["texts"][0]["speed"] = Value::from(12);
+    let scroll = page(&raw, "scroll", 0.0);
+    assert_ne!(renderer.render(&scroll, 0.0), renderer.render(&scroll, 1.0));
+
+    raw["scene"]["scenes"][0]["texts"][0] = serde_json::json!({
+        "value":1200,"x":5,"y":5,"size":8,"effect":"count-up"
+    });
+    let count_up = page(&raw, "count-up", 0.0);
+    let at_zero = renderer.render(&count_up, 0.0);
+    let at_full = renderer.render(&count_up, 3.5);
+    assert_ne!(at_zero, at_full);
+    raw["scene"]["scenes"][0]["texts"][0] = serde_json::json!({
+        "text":"0","x":5,"y":5,"size":8,"effect":"none"
+    });
+    assert_eq!(at_zero, renderer.render(&page(&raw, "zero", 0.0), 0.0));
+    raw["scene"]["scenes"][0]["texts"][0] = serde_json::json!({
+        "text":"1,050","x":5,"y":5,"size":8,"effect":"none"
+    });
+    assert_eq!(
+        at_full,
+        renderer.render(&page(&raw, "fixed-number", 0.0), 3.5)
+    );
+
+    raw = empty_scene_page();
+    raw["scene"]["sprites"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"name":"cap","rows":["f"]}));
+    raw["scene"]["scenes"][0]["columns"] = serde_json::json!([
+        {"x":10,"y":10,"width":2,"height":4,"level":15,"top":"cap"}
+    ]);
+    let column = page(&raw, "column", 0.0);
+    let start = renderer.render(&column, 0.0);
+    let middle = renderer.render(&column, 2.0);
+    let end = renderer.render(&column, 3.9);
+    assert_eq!(pixel(&start, 11, 9), 0);
+    assert_eq!(pixel(&middle, 10, 8), 255);
+    assert_eq!(pixel(&end, 10, 6), 255);
+    assert_eq!(pixel(&end, 10, 9), 255);
+}
+
+#[test]
+fn scene_text_draws_over_columns_and_particles() {
+    let renderer = Renderer::bundled();
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["texts"] = serde_json::json!([
+        {"text":"ALEX","x":30,"y":20,"size":8,"level":8}
+    ]);
+    let text_page = page(&raw, "text", 0.0);
+    let text_frame = renderer.render(&text_page, 0.0);
+    let (index, text_brightness) = text_frame
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, pixel)| *pixel)
+        .map(|(index, pixel)| (index, *pixel))
+        .expect("text frame has pixels");
+    assert!(text_brightness > 0 && text_brightness < 255);
+    let x = (index % WIDTH) as i32;
+    let y = (index / WIDTH) as i32;
+
+    raw["scene"]["scenes"][0]["columns"] = serde_json::json!([
+        {"x":x,"y":y + 2,"width":1,"height":4,"level":0}
+    ]);
+    let column_page = page(&raw, "text-over-column", 0.0);
+    let over_column = renderer.render(&column_page, 2.0);
+    assert_eq!(over_column[index], text_frame[index]);
+
+    raw["scene"]["scenes"][0]["columns"] = Value::Array(Vec::new());
+    raw["scene"]["scenes"][0]["particles"] = serde_json::json!([
+        {"kind":"burst","x":x,"y":y,"rate":1,"lifetime":1,"level":15,"gravity":0}
+    ]);
+    let particle_page = page(&raw, "text-over-particle", 0.0);
+    let over_particle = renderer.render(&particle_page, 0.0);
+    assert!(over_particle[index] > 0 && over_particle[index] < 255);
+}
+
+#[test]
+fn scene_column_label_moves_up_with_its_growing_column() {
+    let renderer = Renderer::bundled();
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["seconds"] = Value::from(5);
+    raw["scene"]["scenes"][0]["columns"] = serde_json::json!([
+        {"x":55,"y":55,"width":30,"height":24,"label":"ALEX","value":1250,"level":0}
+    ]);
+    let parsed = page(&raw, "column-label", 0.0);
+    let start = renderer.render(&parsed, 0.0);
+    let end = renderer.render(&parsed, 4.999);
+    let first_lit_row = |frame: &[u8]| frame.iter().position(|pixel| *pixel > 0).unwrap() / WIDTH;
+    assert_eq!(first_lit_row(&start) - first_lit_row(&end), 24);
+    assert_ne!(start, end);
+}
+
+#[test]
+fn scene_column_value_counts_up_from_zero_with_separators() {
+    let renderer = Renderer::bundled();
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["seconds"] = Value::from(5);
+    raw["scene"]["scenes"][0]["columns"] = serde_json::json!([
+        {"x":50,"y":50,"width":20,"height":1,"value":1250,"level":0}
+    ]);
+    let column = page(&raw, "column-count", 0.0);
+    let zero_x = 60 - (text_width(&renderer.font, 8.0, "0").round() as i32) / 2;
+    let full_x = 60 - (text_width(&renderer.font, 8.0, "1,250").round() as i32) / 2;
+
+    raw["scene"]["scenes"][0]["columns"] = Value::Array(Vec::new());
+    raw["scene"]["scenes"][0]["texts"] = serde_json::json!([
+        {"text":"0","x":zero_x,"y":42,"size":8,"level":15}
+    ]);
+    let zero = page(&raw, "zero", 0.0);
+    assert_eq!(renderer.render(&column, 0.0), renderer.render(&zero, 0.0));
+
+    raw["scene"]["scenes"][0]["texts"][0] = serde_json::json!({
+        "text":"1,250","x":full_x,"y":41,"size":8,"level":15
+    });
+    let full = page(&raw, "full", 0.0);
+    assert_eq!(
+        renderer.render(&column, 4.999),
+        renderer.render(&full, 4.999)
+    );
+}
+
+#[test]
+fn scene_order_particles_and_seed_are_deterministic() {
+    let renderer = Renderer::bundled();
+    let mut raw = empty_scene_page();
+    raw["scene"]["scenes"][0]["sky"]["fill"] = Value::from(1);
+    raw["scene"]["scenes"][0]["particles"] = serde_json::json!([
+        {"kind":"burst","x":8,"y":8,"rate":12,"lifetime":2,"level":15}
+    ]);
+    raw["scene"]["scenes"][0]["seconds"] = Value::from(2);
+    raw["scene"]["scenes"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"seconds":2,"sky":{"fill":3}}));
+    let parsed = page(&raw, "random", 0.0);
+    let first = renderer.render(&parsed, 0.5);
+    assert_eq!(first, renderer.render(&parsed, 0.5));
+    assert_ne!(first, renderer.render(&parsed, 1.5));
+    assert_eq!(pixel(&renderer.render(&parsed, 2.0), 0, 0), 51);
+    assert_eq!(pixel(&renderer.render(&parsed, 4.0), 0, 0), 17);
+
+    raw["scene"]["seed"] = Value::from(6);
+    let other_seed = page(&raw, "other-seed", 0.0);
+    assert_ne!(first, renderer.render(&other_seed, 0.5));
+}
+
+#[test]
+fn every_scene_particle_kind_draws_deterministic_pixels() {
+    let renderer = Renderer::bundled();
+    for kind in ["burst", "rain", "sparkle", "fountain"] {
+        let mut raw = empty_scene_page();
+        raw["scene"]["scenes"][0]["particles"] = serde_json::json!([{
+            "kind":kind,"x":20,"y":20,"width":3,"rate":4,
+            "lifetime":2,"level":15,"gravity":8
+        }]);
+        let parsed = page(&raw, kind, 0.0);
+        let frame = renderer.render(&parsed, 0.25);
+        assert!(
+            frame.iter().any(|value| *value > 0),
+            "{kind} drew no pixels"
+        );
+        assert_eq!(
+            frame,
+            renderer.render(&parsed, 0.25),
+            "{kind} changed at one time"
+        );
+    }
+}
+
+#[test]
+fn scene_rendering_benchmark_reports_frames_per_second() {
+    let raw: Value =
+        serde_json::from_str(include_str!("../../../../examples/scene-page.json")).unwrap();
+    let parsed = page(&raw, "benchmark", 0.0);
+    let renderer = Renderer::bundled();
+    let mut frame = vec![0; WIDTH * HEIGHT];
+    let start = std::time::Instant::now();
+    let frames = 300usize;
+    for index in 0..frames {
+        renderer.render_into(&mut frame, &parsed.data, 12.0 + index as f64 / 25.0);
+        std::hint::black_box(&frame);
+    }
+    let elapsed = start.elapsed().as_secs_f64();
+    let fps = frames as f64 / elapsed;
+    eprintln!(
+        "scene benchmark: {fps:.1} frames/s; estimated one-core use at 25 fps: {:.2}%",
+        (25.0 / fps) * 100.0
+    );
+    assert!(fps.is_finite() && fps > 0.0);
+}
+
+#[test]
+fn scene_text_glyph_cache_stays_stable_after_a_full_loop() {
+    let raw: Value =
+        serde_json::from_str(include_str!("../../../../examples/scene-page.json")).unwrap();
+    let parsed = page(&raw, "glyph-cache", 0.0);
+    let renderer = Renderer::bundled();
+    let mut frame = vec![0; WIDTH * HEIGHT];
+    for index in 0..600 {
+        renderer.render_into(&mut frame, &parsed.data, index as f64 / 25.0);
+    }
+    let warmed = renderer.scene_glyphs.lock().unwrap().len();
+    assert!(warmed > 0);
+
+    for index in 600..1200 {
+        renderer.render_into(&mut frame, &parsed.data, index as f64 / 25.0);
+    }
+    assert_eq!(renderer.scene_glyphs.lock().unwrap().len(), warmed);
 }

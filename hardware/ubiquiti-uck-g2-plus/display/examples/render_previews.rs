@@ -62,5 +62,19 @@ fn main() -> Result<(), String> {
         write_png(&path, &pixels)?;
         println!("{}", path.display());
     }
+    let scene_raw: Value =
+        serde_json::from_str(include_str!("../../../../examples/scene-page.json"))
+            .map_err(|error| error.to_string())?;
+    let scene_page = validate_page(&scene_raw, "scene-world", 0.0)?;
+    for (filename, time) in [
+        ("display-scene-world.png", 2.2),
+        ("display-scene-leave.png", 9.0),
+        ("display-scene-podium.png", 20.0),
+    ] {
+        let pixels = renderer.render(&scene_page, time);
+        let path = output.join(filename);
+        write_png(&path, &pixels)?;
+        println!("{}", path.display());
+    }
     Ok(())
 }
