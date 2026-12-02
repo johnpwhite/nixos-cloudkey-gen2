@@ -28,6 +28,7 @@ kernel sees it, not exercised), **missing** (no driver or device-tree node yet).
 | Hardware RNG | Qualcomm PRNG at 0xe3000 | works: `qcom_hwrng` in `/dev/hwrng` (patch 0009, half entropy credit) |
 | Serial console | header J22, 3.3 V TTL, 115200 8N1, `ttyMSM0` on mainline | pin order unknown |
 | USB-C | power input. Needs a Quick Charge 2.0/3.0 charger (9 V, 2 A): the PMI8950 charger must ask the charger for 9 V. USB Power Delivery (PD) chargers and plain 5 V chargers give "bad USB-C power" on stock firmware. Mainline Linux has no PMI8950 charger driver yet, so NixOS cannot ask for 9 V | not supported under NixOS; use PoE |
+| Second USB-C (not the power input; Ubiquiti calls it "reserved") | USB 2 data to port 3 of the TI USB 2 hub (`1-1.3`). 5 V output switched by GPIO 118, active low (vendor name `usbc_ext_vbus`) | works with a USB-C to USB-A OTG adapter: a full-speed USB HID device enumerated once GPIO 118 was low. The DTS keeps the 5 V on |
 | Battery | revision dependent (630 mAh in the vendor DT; some units have none) | not tested |
 
 Network and SATA both sit on the USB 3 hub. Both run at SuperSpeed since two

@@ -132,6 +132,23 @@
 		enable-active-high;
 		regulator-always-on;
 	};
+
+	/*
+	 * 5 V output to the second USB-C port (the port that is not the power
+	 * input). Vendor DTS: "usbc_ext_vbus", pin "usbic_o_en", GPIO 118, active
+	 * low, driven low (on) at boot. The port data lines go to port 3 of the
+	 * TI USB 2 hub (bus 1-1.3). Without this 5 V, a USB device on that port
+	 * never connects. Tested: a USB HID device enumerated at full speed while
+	 * the line was low; network and SATA stayed up.
+	 */
+	usbc_ext_vbus: usbc-ext-vbus-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "usbc_ext_vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+		gpio = <&tlmm 118 GPIO_ACTIVE_LOW>;
+		regulator-always-on;
+	};
 };
 
 &uart_0 {
