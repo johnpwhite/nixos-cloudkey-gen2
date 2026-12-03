@@ -16,6 +16,14 @@ top=${1:?usage: install-bootimg.sh <system-toplevel>}
 state=${CK_STATE:-/boot/cloudkey}
 mkdir -p "$state"
 
+# Keep the rollback system alive (GC root). The hook PATH has no sh, so call the
+# helper through the absolute shell from Nix. A failure must not stop the
+# install, but it must be visible.
+pin_previous() {
+    @runtimeShell@ @pinPrevious@ "$state/previous.img" ||
+        echo "install-bootimg: WARNING: could not pin the rollback system ($state/previous.img)" >&2
+}
+
 part() {
     for p in /sys/block/mmcblk0/mmcblk0p*; do
         grep -qx "PARTNAME=$1" "$p/uevent" 2>/dev/null && { echo "/dev/${p##*/}"; return 0; }
@@ -60,7 +68,7 @@ cur_sha=$(head -c "$size" "$bootdev" | sha256sum | cut -d' ' -f1)
 # Keep an existing rollback image's system alive on every install-hook run,
 # including when the new image is already present or a boot is still pending.
 if [ -e "$state/previous.img" ]; then
-    sh @pinPrevious@ "$state/previous.img" || true
+    pin_previous
 fi
 if [ "$new_sha" = "$cur_sha" ]; then
     echo "boot partition already holds this image"; exit 0
@@ -72,7 +80,7 @@ if [ ! -e "$state/pending" ]; then
     dd if="$bootdev" of="$state/previous.img.tmp" bs=1M 2>/dev/null
     mv "$state/previous.img.tmp" "$state/previous.img"
     # Keep the system that previous.img starts: gc must not remove it (issue #8).
-    sh @pinPrevious@ "$state/previous.img" || true
+    pin_previous
 fi
 cp "$work/boot.img" "$state/current.img"
 dd if="$work/boot.img" of="$bootdev" bs=1M conv=fsync 2>/dev/null
