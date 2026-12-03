@@ -28,7 +28,11 @@ force_unhealthy=${CK_FORCE_UNHEALTHY:-/etc/cloudkey/force-unhealthy}
 log() { echo "cloudkey-boot-confirm: $*"; }
 
 # Every boot: keep the system that the rollback image starts (issue #8).
-[ -n "${CK_PIN_PREVIOUS:-}" ] && sh "$CK_PIN_PREVIOUS" "$state/previous.img"
+# CK_PIN_PREVIOUS is an executable store script: the unit PATH has no sh (#9).
+if [ -n "${CK_PIN_PREVIOUS:-}" ]; then
+    "$CK_PIN_PREVIOUS" "$state/previous.img" ||
+        log "WARNING: could not pin the rollback system ($state/previous.img)"
+fi
 
 [ -e "$state/pending" ] || { log "boot not pending; nothing to do"; exit 0; }
 pending=$(cat "$state/pending")

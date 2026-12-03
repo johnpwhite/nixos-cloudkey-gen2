@@ -77,5 +77,38 @@ reset; echo "$t/sysB" > "$t/state/pending"; touch "$t/sshd-up" "$t/gw" "$t/force
 out=$(run "$t/sysB")
 [ "$(cat "$t/bootdev")" = "ANDROID!PREVIOUS" ] && [ -e "$t/rebooted" ] && ok "force-unhealthy: rollback even though healthy" || bad "force-unhealthy ignored: $out"
 
+# 7. Regression (#9): the service PATH has no `sh`. The rollback pin helper
+#    must still run on every boot (it is an executable store script).
+mkdir -p "$t/nosh"
+for d in $(printf '%s' "$PATH" | tr ':' ' '); do
+    for f in "$d"/*; do
+        b=${f##*/}
+        [ -x "$f" ] && [ "$b" != sh ] && [ ! -e "$t/nosh/$b" ] && ln -s "$f" "$t/nosh/$b"
+    done
+done
+shell_abs=$(command -v bash)
+cat > "$t/pin-stub" <<EOF
+#!$shell_abs
+echo "\$1" > "$t/pinned"
+EOF
+chmod +x "$t/pin-stub"
+reset; rm -f "$t/pinned"
+out=$(PATH="$t/bin:$t/nosh" CK_STATE="$t/state" CK_BOOTED="$t/sysA" CK_HOLD="$t/hold" \
+    CK_FORCE_UNHEALTHY="$t/force" CK_PIN_PREVIOUS="$t/pin-stub" "$shell_abs" "$script" 2>&1)
+[ "$(cat "$t/pinned" 2>/dev/null)" = "$t/state/previous.img" ] \
+    && ok "pins the rollback system when PATH has no sh" || bad "pin did not run without sh on PATH: $out"
+
+# 8. A failing pin is reported, and the service carries on.
+cat > "$t/pin-fails" <<EOF
+#!$shell_abs
+exit 3
+EOF
+chmod +x "$t/pin-fails"
+reset
+out=$(PATH="$t/bin:$t/nosh" CK_STATE="$t/state" CK_BOOTED="$t/sysA" CK_HOLD="$t/hold" \
+    CK_FORCE_UNHEALTHY="$t/force" CK_PIN_PREVIOUS="$t/pin-fails" "$shell_abs" "$script" 2>&1); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "WARNING: could not pin" && echo "$out" | grep -q "nothing to do" \
+    && ok "a failing pin warns and the service continues" || bad "failing pin: rc=$rc out=$out"
+
 echo "== result: $pass passed, $fail failed"
 [ "$fail" = 0 ]
