@@ -186,6 +186,39 @@ fn slow_plugin_has_a_timeout_and_does_not_block_polling() {
     assert!(poller.active_pages(1.1).is_empty());
 }
 
+fn assert_plugin_removes_page_after_no_output(command: &str) {
+    let config = vec![(
+        "quiet".into(),
+        serde_json::json!({"command": command, "interval": 10, "timeout": 1}),
+    )];
+    let mut poller = PluginPoller::new(config);
+    let raw = make_data(1);
+    poller
+        .pages
+        .insert("quiet".into(), page(&raw, "plugin:quiet", 0.0));
+    assert_eq!(poller.active_pages(1.0).len(), 1);
+
+    poller.poll(1.0);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !poller.jobs.is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+        poller.poll(1.1);
+    }
+
+    assert!(poller.jobs.is_empty(), "plug-in did not finish");
+    assert!(poller.active_pages(1.1).is_empty());
+}
+
+#[test]
+fn plugin_empty_output_removes_the_previous_page() {
+    assert_plugin_removes_page_after_no_output("printf ''");
+}
+
+#[test]
+fn plugin_whitespace_output_removes_the_previous_page() {
+    assert_plugin_removes_page_after_no_output("printf ' \\n\\t'");
+}
+
 #[test]
 fn plugin_pages_keep_configuration_order() {
     let config = vec![

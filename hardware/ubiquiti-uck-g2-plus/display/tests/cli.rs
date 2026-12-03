@@ -193,3 +193,71 @@ fn plugins_run_when_path_has_no_shell() {
         "the system page and the plug-in page must render"
     );
 }
+
+fn assert_empty_plugin_output_has_no_page(plugins: &str) {
+    let root = temp_dir();
+    let page_dir = root.join("pages");
+    fs::create_dir(&page_dir).unwrap();
+    let output = root.join("preview");
+    let result = command()
+        .env("CLOUDKEY_DISPLAY_PAGES", plugins)
+        .args([
+            "--png-dir",
+            output.to_str().unwrap(),
+            "--page-dir",
+            page_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+
+    assert!(result.status.success(), "stderr: {stderr}");
+    assert!(stderr.is_empty(), "unexpected output: {stderr}");
+    let files: Vec<_> = fs::read_dir(output)
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert!(
+        files
+            .iter()
+            .all(|file| !file.file_name().to_string_lossy().contains("plugin_power")),
+        "a plug-in page was rendered"
+    );
+}
+
+#[test]
+fn empty_plugin_output_is_silent_and_has_no_page() {
+    assert_empty_plugin_output_has_no_page(
+        r#"{"power":{"command":"printf ''","interval":10,"timeout":5}}"#,
+    );
+}
+
+#[test]
+fn whitespace_plugin_output_is_silent_and_has_no_page() {
+    assert_empty_plugin_output_has_no_page(
+        r#"{"power":{"command":"printf ' \\n\\t'","interval":10,"timeout":5}}"#,
+    );
+}
+
+#[test]
+fn failing_plugin_output_is_logged() {
+    let root = temp_dir();
+    let page_dir = root.join("pages");
+    fs::create_dir(&page_dir).unwrap();
+    let output = root.join("preview");
+    let plugins = r#"{"power":{"command":"exit 1","interval":10,"timeout":5}}"#;
+    let result = command()
+        .env("CLOUDKEY_DISPLAY_PAGES", plugins)
+        .args([
+            "--png-dir",
+            output.to_str().unwrap(),
+            "--page-dir",
+            page_dir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+
+    assert!(result.status.success(), "stderr: {stderr}");
+    assert!(stderr.contains("plug-in power failed"), "stderr: {stderr}");
+}
