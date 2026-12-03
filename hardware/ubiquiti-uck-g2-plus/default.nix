@@ -9,10 +9,13 @@
 { config, lib, pkgs, ... }:
 let
   dtbName = "${config.cloudkey.kernel.dtsName}.dtb";
+  # A real store script (not a path inside the flake source), so it is part of
+  # the system closure on the device, and executable without sh on PATH (#9).
+  pinPrevious = pkgs.writeShellScript "cloudkey-pin-previous" (builtins.readFile ./boot/pin-previous.sh);
   pathFor = with pkgs; [ coreutils gnugrep gawk gzip findutils abootimg util-linux iproute2 iputils systemd ];
   installHook = pkgs.writeShellScript "cloudkey-install-bootimg" ''
     export PATH=${lib.makeBinPath pathFor}
-    exec ${pkgs.runtimeShell} ${pkgs.replaceVars ./boot/install-bootimg.sh { inherit dtbName; inherit (pkgs) runtimeShell; pinPrevious = ./boot/pin-previous.sh; }} "$@"
+    exec ${pkgs.runtimeShell} ${pkgs.replaceVars ./boot/install-bootimg.sh { inherit dtbName; inherit (pkgs) runtimeShell; inherit pinPrevious; }} "$@"
   '';
 in
 {
@@ -59,7 +62,7 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [ "network-online.target" "sshd.service" ];
     wants = [ "network-online.target" ];
-    environment.CK_PIN_PREVIOUS = "${./boot/pin-previous.sh}";
+    environment.CK_PIN_PREVIOUS = "${pinPrevious}";
     path = pathFor;
     # Never run because of a "switch": the new image has not booted yet.
     restartIfChanged = false;
