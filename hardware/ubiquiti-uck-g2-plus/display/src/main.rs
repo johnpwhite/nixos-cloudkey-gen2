@@ -163,7 +163,8 @@ fn run_plugins_once(configuration: &[(String, Value)]) -> Vec<Page> {
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(5.0);
         match cloudkey_display::run_plugin(command, timeout, &format!("plugin:{name}")) {
-            Ok(page) => pages.push(page),
+            Ok(Some(page)) => pages.push(page),
+            Ok(None) => {}
             Err(error) => eprintln!("cloudkey-display: plug-in {name} failed: {error}"),
         }
     }

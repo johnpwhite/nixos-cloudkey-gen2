@@ -321,7 +321,7 @@ pub fn parse_plugin_output(
 }
 
 /// Run a shell plug-in in its own process group and kill the group at timeout.
-pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, String> {
+pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Option<Page>, String> {
     use std::os::unix::process::CommandExt;
     // Absolute path: a service PATH may hold no shell (NixOS units do not).
     let mut child = Command::new("/bin/sh")
@@ -368,6 +368,9 @@ pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, 
                         "plug-in {source_id} exited with status {child_status}"
                     ));
                 }
+                if output.iter().all(|byte| byte.is_ascii_whitespace()) {
+                    return Ok(None);
+                }
                 return parse_plugin_output(
                     &output,
                     source_id,
@@ -375,7 +378,8 @@ pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, 
                         .duration_since(UNIX_EPOCH)
                         .unwrap_or_default()
                         .as_secs_f64(),
-                );
+                )
+                .map(Some);
             }
         }
         if Instant::now() >= deadline {
@@ -392,7 +396,7 @@ pub fn run_plugin(command: &str, timeout: f64, source_id: &str) -> Result<Page, 
     }
 }
 
-type PluginResult = (String, Result<Page, String>);
+type PluginResult = (String, Result<Option<Page>, String>);
 
 /// Poll plug-ins on worker threads. The display loop never waits for a command.
 pub struct PluginPoller {
@@ -425,8 +429,11 @@ impl PluginPoller {
         while let Ok((name, result)) = self.rx.try_recv() {
             self.jobs.remove(&name);
             match result {
-                Ok(page) => {
+                Ok(Some(page)) => {
                     self.pages.insert(name, page);
+                }
+                Ok(None) => {
+                    self.pages.remove(&name);
                 }
                 Err(error) => eprintln!("cloudkey-display: plug-in {name} failed: {error}"),
             }

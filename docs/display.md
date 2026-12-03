@@ -24,6 +24,11 @@ can also write JSON files to `/run/cloudkey-display/pages/`. The service reads
 each file as a separate page. A file's age starts at its modification time.
 A plug-in page's age starts when its command succeeds.
 
+A plug-in can exit successfully with empty or whitespace-only output when it
+has no page to show. This removes its previous page and writes no error log.
+For example, `printf ''` reports no page. A non-zero exit or invalid JSON is
+still an error.
+
 Use this version 1 format:
 
 ```json
